@@ -64,4 +64,10 @@ class TestInference:
     ):
         features, neighbors = generate_input_data(*config, device=device)
 
-        benchmark(pool_function, features, neighbors)
+        def timed():
+            torch.cuda.synchronize(features.device)
+            out = pool_function(features, neighbors)
+            torch.cuda.synchronize(features.device)
+            return out
+
+        benchmark(timed)

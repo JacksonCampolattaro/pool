@@ -11,9 +11,3 @@ Remove items from here when completed.
 
 - Document the compressed `uint8`/`uint16`/`uint32` argmax indices (`src/pool/cuda.py:68-69`) and their non-standard nature versus `int64`.
 - Confirm `torch.uint16` works across all code paths and supported torch versions.
-
-## Naming and API
-
-- Add docstrings and complete type annotations; `py.typed` is shipped but the public API is largely untyped.
-- Expand `README.md` with install instructions, usage examples, API documentation, and benchmark results.
-- Add `__all__` and/or an explicit public API surface.

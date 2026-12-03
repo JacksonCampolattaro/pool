@@ -151,4 +151,9 @@ class TestBackprop:
         def fwd_and_bwd():
             pool_function(features, neighbors).sum().backward()
 
-        benchmark(fwd_and_bwd)
+        def timed():
+            torch.cuda.synchronize(features.device)
+            fwd_and_bwd()
+            torch.cuda.synchronize(features.device)
+
+        benchmark(timed)

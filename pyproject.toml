@@ -73,3 +73,8 @@ extra-paths = ["src"]
 
 [tool.ty.src]
 include = ["src", "tests"]
+
+# Build against the project's torch instead of an isolated, possibly
+# incompatible version; torch extensions require matching C++ ABIs.
+[tool.uv]
+no-build-isolation = true

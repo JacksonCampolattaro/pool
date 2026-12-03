@@ -6,6 +6,8 @@ from torch import Tensor
 from ._ops import _check_backward, _check_common, _local_index_dtype
 from ._ops import maxpool as _dispatch
 
+__all__ = ["maxpool"]
+
 
 # CPU has no compiled boundary, so these checks are authoritative.
 def _check_cpu(x: Tensor, index: Tensor) -> None:
@@ -14,7 +16,7 @@ def _check_cpu(x: Tensor, index: Tensor) -> None:
         raise ValueError("x and index must be CPU tensors on the same device.")
 
 
-def _cpu_maxpool_forward(x: Tensor, index: Tensor):
+def _cpu_maxpool_forward(x: Tensor, index: Tensor) -> tuple[Tensor, Tensor]:
     _check_cpu(x, index)
     x, index = x.contiguous(), index.contiguous()
 
@@ -58,6 +60,22 @@ torch.library.impl("pool::maxpool_backward", "CPU")(_cpu_maxpool_backward)
 
 
 def maxpool(x: Tensor, index: Tensor) -> Tensor:
-    """CPU-specific entry point for KNN pooling."""
+    """Pool the maximum feature over each row's selected neighbors on CPU.
+
+    Args:
+        x: Feature tensor of shape ``(m, c)`` on the CPU.
+        index: Neighbor indices of shape ``(n, k)`` on the CPU with dtype
+            ``torch.int64``.
+
+    Returns:
+        A tensor of shape ``(n, c)`` containing the elementwise maxima.
+
+    Raises:
+        ValueError: If the inputs are not 2-D, are not both on the CPU, or
+            select no neighbors.
+        TypeError: If ``index`` is not ``torch.int64``.
+
+    See `pool.maxpool` for the shared tie and NaN semantics.
+    """
     _check_cpu(x, index)
     return _dispatch(x, index)

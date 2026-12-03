@@ -5,9 +5,13 @@ backend uses caller-allocated outputs internally to avoid extra allocations,
 but those buffers never escape the `torch.library` implementation.
 """
 
+from typing import Any
+
 import torch
 from torch import Tensor
 from torch.autograd.function import once_differentiable
+
+__all__ = ["maxpool"]
 
 
 @torch.library.custom_op("pool::maxpool_forward", mutates_args=())
@@ -21,13 +25,13 @@ def maxpool_backward(indices: Tensor, index: Tensor, grad: Tensor, m: int) -> Te
 
 
 @torch.library.register_fake("pool::maxpool_forward")
-def _(x: Tensor, index: Tensor):
+def _(x: Tensor, index: Tensor) -> tuple[Tensor, Tensor]:
     out = x.new_empty((index.size(0), x.size(1)))
     return out, out.new_empty(out.shape, dtype=_local_index_dtype(index.size(1)))
 
 
 @torch.library.register_fake("pool::maxpool_backward")
-def _(indices: Tensor, index: Tensor, grad: Tensor, m: int):
+def _(indices: Tensor, index: Tensor, grad: Tensor, m: int) -> Tensor:
     return grad.new_empty((m, grad.size(1)))
 
 
@@ -74,7 +78,7 @@ def _check_backward(indices: Tensor, index: Tensor, grad: Tensor) -> None:
 
 class _MaxPool(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, x: Tensor, index: Tensor) -> Tensor:
+    def forward(ctx: Any, x: Tensor, index: Tensor) -> Tensor:
         out, indices = torch.ops.pool.maxpool_forward(x, index)
         ctx.save_for_backward(indices, index)
         ctx.m = x.size(0)
@@ -82,7 +86,7 @@ class _MaxPool(torch.autograd.Function):
 
     @staticmethod
     @once_differentiable
-    def backward(ctx, grad: Tensor):
+    def backward(ctx: Any, grad: Tensor) -> tuple[Tensor, None]:
         indices, index = ctx.saved_tensors
         return torch.ops.pool.maxpool_backward(indices, index, grad, ctx.m), None
 
@@ -90,9 +94,20 @@ class _MaxPool(torch.autograd.Function):
 def maxpool(x: Tensor, index: Tensor) -> Tensor:
     """Pool the maximum feature over each row's selected neighbors.
 
+    Args:
+        x: Feature tensor of shape ``(m, c)``. Each row is a feature vector.
+        index: Neighbor indices of shape ``(n, k)``.  Row ``n`` selects ``k``
+            rows of ``x`` to pool, and ``index`` must have dtype
+            ``torch.int64``.
+
+    Returns:
+        A tensor of shape ``(n, c)`` whose rows are the elementwise maxima over
+        the selected rows of ``x``.
+
     Ties resolve to the earliest neighbor (matching `torch.max(dim=1)`), and
-    NaNs propagate like `torch.max(dim=1)`.  This operation is once
-    differentiable.
+    NaNs propagate like `torch.max(dim=1)`.  Gradients flow to the selected
+    rows of ``x``, accumulating where a row is selected more than once.  This
+    operation is once differentiable.
     """
     return _MaxPool.apply(x, index)
 
