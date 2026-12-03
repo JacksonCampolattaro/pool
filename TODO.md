@@ -7,13 +7,6 @@ Remove items from here when completed.
 - Add bfloat16 support to backward (`AT_DISPATCH_FLOATING_TYPES_AND(at::kHalf, ...)` at `src/pool/maxpool.cu:299-301` excludes it, so bf16 works in inference but fails in training).
 - Remove the bf16 CUDA-backward exclusion from `tests/test_backprop.py:36` once backward supports it.
 
-## Validation
-
-- Validate the `knn` dtype in C++ instead of trusting the Python-side check before reinterpreting `data_ptr()` as `const uint64_t*`.
-- Validate tensor rank/shape (features `[m, c]`, index `[n, k]`) in C++ with `TORCH_CHECK`.
-- Ensure direct calls to the registered `torch.ops.pool.*` ops cannot bypass required validation.
-- Use `TORCH_CHECK` for the channel-multiple-of-8 requirement instead of only raising `ValueError` in Python.
-
 ## Index storage
 
 - Document the compressed `uint8`/`uint16`/`uint32` argmax indices (`src/pool/cuda.py:68-69`) and their non-standard nature versus `int64`.

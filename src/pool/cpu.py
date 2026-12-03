@@ -3,10 +3,11 @@
 import torch
 from torch import Tensor
 
-from ._ops import _check_common, _local_index_dtype
+from ._ops import _check_backward, _check_common, _local_index_dtype
 from ._ops import maxpool as _dispatch
 
 
+# CPU has no compiled boundary, so these checks are authoritative.
 def _check_cpu(x: Tensor, index: Tensor) -> None:
     _check_common(x, index)
     if not (x.is_cpu and index.is_cpu):
@@ -40,6 +41,7 @@ def _cpu_maxpool_forward(x: Tensor, index: Tensor):
 def _cpu_maxpool_backward(
     indices: Tensor, index: Tensor, grad: Tensor, m: int
 ) -> Tensor:
+    _check_backward(indices, index, grad)
     grad = grad.contiguous()
     out = torch.zeros((m, grad.size(1)), dtype=grad.dtype, device=grad.device)
     if grad.numel() == 0:

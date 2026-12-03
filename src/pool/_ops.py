@@ -36,6 +36,8 @@ def _local_index_dtype(k: int) -> torch.dtype:
     return torch.uint8 if k <= 256 else torch.uint16 if k <= 65536 else torch.uint32
 
 
+# Public-API validation.  The CUDA extension revalidates its own pybind
+# boundary; the overlap is intentional (see `check_*` in maxpool.cu).
 def _check_common(x: Tensor, index: Tensor) -> None:
     if x.dim() != 2 or index.dim() != 2:
         raise ValueError("x and index must be 2-D tensors.")
@@ -53,6 +55,21 @@ def _check_cuda(x: Tensor, index: Tensor) -> None:
         raise ValueError("x and index must be CUDA tensors on the same device.")
     if x.size(1) % 8 != 0:
         raise ValueError("Channel dimension must be a multiple of 8.")
+
+
+def _check_backward(indices: Tensor, index: Tensor, grad: Tensor) -> None:
+    if indices.dim() != 2 or index.dim() != 2 or grad.dim() != 2:
+        raise ValueError("indices, index, and grad must be 2-D tensors.")
+    if not (indices.device == index.device == grad.device):
+        raise ValueError("indices, index, and grad must be on the same device.")
+    if index.dtype != torch.int64:
+        raise TypeError("index must have dtype torch.int64.")
+    if index.size(1) == 0:
+        raise ValueError("index must select at least one neighbor.")
+    if indices.shape != grad.shape:
+        raise ValueError("indices and grad must have the same shape.")
+    if index.size(0) != grad.size(0):
+        raise ValueError("index and grad must have the same number of rows.")
 
 
 class _MaxPool(torch.autograd.Function):

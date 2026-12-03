@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <initializer_list>
 
 #include <assert.h>
 #include <cuda.h>
@@ -40,6 +41,77 @@ __device__ inline bool is_greater(const T &a, const T &b) {
 template <>
 __device__ inline bool is_greater<half>(const half &a, const half &b) {
   return __hgt(a, b) || (__hisnan(a) && !__hisnan(b));
+}
+
+// Guard the extension's ABI directly.  The Python dispatcher validates its
+// public API too, but the pybind functions are callable without it and the
+// kernels trust dtype, device, and contiguity.
+inline void check_same_cuda_device(const char *name,
+                                   std::initializer_list<const Tensor *> tensors) {
+  const Tensor &first = **tensors.begin();
+  for (const Tensor *tensor : tensors)
+    TORCH_CHECK(tensor->device() == first.device(),
+                name, " must be on the same CUDA device");
+}
+
+inline void check_contiguous(const char *name,
+                             std::initializer_list<const Tensor *> tensors) {
+  for (const Tensor *tensor : tensors)
+    TORCH_CHECK(tensor->is_contiguous(), name, " must be contiguous");
+}
+
+inline void check_forward_inputs(const Tensor &output, const Tensor &indices,
+                                 const Tensor &feature, const Tensor &knn) {
+  TORCH_CHECK(feature.dim() == 2, "feature must be a 2-D tensor");
+  TORCH_CHECK(knn.dim() == 2, "index must be a 2-D tensor");
+  TORCH_CHECK(output.dim() == 2, "output must be a 2-D tensor");
+  TORCH_CHECK(indices.dim() == 2, "indices must be a 2-D tensor");
+  TORCH_CHECK(feature.is_cuda() && knn.is_cuda() && output.is_cuda() &&
+                  indices.is_cuda(),
+              "feature, index, output, and indices must be CUDA tensors");
+  check_same_cuda_device("feature, index, output, and indices",
+                         {&feature, &knn, &output, &indices});
+  check_contiguous("feature, index, output, and indices",
+                   {&feature, &knn, &output, &indices});
+  TORCH_CHECK(knn.scalar_type() == at::kLong,
+              "index must have dtype torch.int64, got ", knn.scalar_type());
+  TORCH_CHECK(knn.size(1) > 0, "index must select at least one neighbor");
+  TORCH_CHECK(feature.size(1) % group_size == 0,
+              "Channel dimension must be a multiple of 8, got ",
+              feature.size(1));
+  TORCH_CHECK(knn.size(0) == output.size(0) && knn.size(0) == indices.size(0),
+              "index, output, and indices must have the same number of rows");
+  TORCH_CHECK(feature.size(1) == output.size(1) &&
+                  feature.size(1) == indices.size(1),
+              "feature, output, and indices must have the same number of "
+              "channels");
+  TORCH_CHECK(feature.scalar_type() == output.scalar_type(),
+              "feature and output must have the same dtype");
+}
+
+inline void check_backward_inputs(const Tensor &output, const Tensor &indices,
+                                  const Tensor &knn, const Tensor &grad) {
+  TORCH_CHECK(indices.dim() == 2, "indices must be a 2-D tensor");
+  TORCH_CHECK(knn.dim() == 2, "index must be a 2-D tensor");
+  TORCH_CHECK(grad.dim() == 2, "grad must be a 2-D tensor");
+  TORCH_CHECK(output.dim() == 2, "output must be a 2-D tensor");
+  TORCH_CHECK(indices.is_cuda() && knn.is_cuda() && grad.is_cuda() &&
+                  output.is_cuda(),
+              "indices, index, grad, and output must be CUDA tensors");
+  check_same_cuda_device("indices, index, grad, and output",
+                         {&indices, &knn, &grad, &output});
+  check_contiguous("indices, index, grad, and output",
+                   {&indices, &knn, &grad, &output});
+  TORCH_CHECK(knn.scalar_type() == at::kLong,
+              "index must have dtype torch.int64, got ", knn.scalar_type());
+  TORCH_CHECK(knn.size(1) > 0, "index must select at least one neighbor");
+  TORCH_CHECK(indices.size(0) == knn.size(0) && grad.size(0) == knn.size(0),
+              "indices, index, and grad must have the same number of rows");
+  TORCH_CHECK(indices.size(1) == grad.size(1) &&
+                  output.size(1) == grad.size(1),
+              "indices, grad, and output must have the same number of channels");
+  TORCH_CHECK(output.scalar_type() == grad.scalar_type(),
+              "output and grad must have the same dtype");
 }
 
 struct launch_dims {
@@ -159,7 +231,7 @@ void dispatch_forward_index(Tensor &output, Tensor &indices,
 template <bool Local>
 void maxpool_forward_impl(Tensor &output, Tensor &indices,
                           const Tensor &feature, const Tensor &knn) {
-  TORCH_CHECK(knn.size(1) > 0, "index must select at least one neighbor");
+  check_forward_inputs(output, indices, feature, knn);
   if (knn.size(0) == 0 || output.size(1) == 0)
     return;
   const c10::cuda::CUDAGuard device_guard(feature.device());
@@ -245,6 +317,7 @@ void dispatch_backward_index(Tensor &output, const Tensor &indices,
 template <bool Local>
 void maxpool_backward_impl(Tensor &output, const Tensor &indices,
                            const Tensor &knn, const Tensor &grad) {
+  check_backward_inputs(output, indices, knn, grad);
   if (indices.size(0) == 0 || output.size(1) == 0)
     return;
   const c10::cuda::CUDAGuard device_guard(grad.device());

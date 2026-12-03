@@ -3,7 +3,7 @@
 import torch
 from torch import Tensor
 
-from ._ops import _check_cuda, _local_index_dtype
+from ._ops import _check_backward, _check_cuda, _local_index_dtype
 from ._ops import maxpool as _dispatch
 
 
@@ -18,6 +18,8 @@ def _extension():
     return _C
 
 
+# The extension also validates these invariants for direct pybind callers;
+# checking here keeps Pythonic errors on the torch.ops and public paths.
 def _cuda_maxpool_forward(x: Tensor, index: Tensor):
     _check_cuda(x, index)
     x, index = x.contiguous(), index.contiguous()
@@ -31,6 +33,7 @@ def _cuda_maxpool_forward(x: Tensor, index: Tensor):
 def _cuda_maxpool_backward(
     indices: Tensor, index: Tensor, grad: Tensor, m: int
 ) -> Tensor:
+    _check_backward(indices, index, grad)
     grad = grad.contiguous()
     out = grad.new_zeros((m, grad.size(1)))
     _extension().maxpool_backward_local_inplace(

@@ -161,3 +161,68 @@ def test_backward_op_passes_opcheck(dtype: torch.dtype, cuda_ops):
             m,
         ),
     )
+
+
+def test_direct_forward_op_validates_index_dtype(cuda_ops):
+    features = torch.randn(4, 8, device="cuda")
+    neighbors = torch.randint(4, size=(2, 3), device="cuda").int()
+
+    with pytest.raises(TypeError, match="int64"):
+        cuda_ops.maxpool_forward(features, neighbors)
+
+
+def test_direct_backward_op_validates_index_dtype(cuda_ops):
+    indices = torch.zeros(2, 8, dtype=torch.uint8, device="cuda")
+    neighbors = torch.randint(4, size=(2, 3), device="cuda").int()
+    grad = torch.randn(2, 8, device="cuda")
+
+    with pytest.raises(TypeError, match="int64"):
+        cuda_ops.maxpool_backward(indices, neighbors, grad, 4)
+
+
+def test_cpp_forward_rejects_non_int64_index():
+    features = torch.randn(4, 8, device="cuda")
+    neighbors = torch.randint(4, size=(2, 3), device="cuda").int()
+    out = torch.empty(2, 8, device="cuda")
+    indices = torch.empty(2, 8, device="cuda", dtype=torch.uint8)
+
+    from pool.cuda import _extension
+
+    with pytest.raises(RuntimeError, match="int64"):
+        _extension().maxpool_forward_local_inplace(out, indices, features, neighbors)
+
+
+def test_cpp_forward_rejects_invalid_channel_count():
+    features = torch.randn(4, 12, device="cuda")
+    neighbors = torch.randint(4, size=(2, 3), device="cuda")
+    out = torch.empty(2, 12, device="cuda")
+    indices = torch.empty(2, 12, device="cuda", dtype=torch.uint8)
+
+    from pool.cuda import _extension
+
+    with pytest.raises(RuntimeError, match="multiple of 8"):
+        _extension().maxpool_forward_local_inplace(out, indices, features, neighbors)
+
+
+def test_cpp_forward_rejects_mismatched_shapes():
+    features = torch.randn(4, 8, device="cuda")
+    neighbors = torch.randint(4, size=(2, 3), device="cuda")
+    out = torch.empty(3, 8, device="cuda")
+    indices = torch.empty(2, 8, device="cuda", dtype=torch.uint8)
+
+    from pool.cuda import _extension
+
+    with pytest.raises(RuntimeError, match="same number of rows"):
+        _extension().maxpool_forward_local_inplace(out, indices, features, neighbors)
+
+
+def test_cpp_backward_rejects_non_int64_index():
+    indices = torch.zeros(2, 8, dtype=torch.uint8, device="cuda")
+    neighbors = torch.randint(4, size=(2, 3), device="cuda").int()
+    grad = torch.randn(2, 8, device="cuda")
+    out = torch.zeros(4, 8, device="cuda")
+
+    from pool.cuda import _extension
+
+    with pytest.raises(RuntimeError, match="int64"):
+        _extension().maxpool_backward_local_inplace(out, indices, neighbors, grad)
