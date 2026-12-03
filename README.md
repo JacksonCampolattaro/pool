@@ -27,8 +27,10 @@ index = torch.randint(8192, size=(4096, 24), device="cuda")
 out = maxpool(x, index)  # shape: (4096, 128)
 ```
 
-`index` selects the neighbors pooled for each output row, and the last
-dimension of `x` must be a multiple of 8.
+`index` selects the neighbors pooled for each output row. The CUDA backend
+requires the last dimension of `x` to be a multiple of 8; the CPU backend has
+no such restriction. Ties resolve to the earliest neighbor and NaNs propagate,
+matching `torch.max(dim=1)`.
 
 ## Development
 

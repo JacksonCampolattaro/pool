@@ -1,0 +1,86 @@
+"""Dispatched KNN pooling operations and their autograd rule.
+
+The ops are intentionally out-of-place at the dispatcher boundary.  The CUDA
+backend uses caller-allocated outputs internally to avoid extra allocations,
+but those buffers never escape the `torch.library` implementation.
+"""
+
+import torch
+from torch import Tensor
+from torch.autograd.function import once_differentiable
+
+
+@torch.library.custom_op("pool::maxpool_forward", mutates_args=())
+def maxpool_forward(x: Tensor, index: Tensor) -> tuple[Tensor, Tensor]:
+    raise NotImplementedError("pool::maxpool_forward has no backend for this device")
+
+
+@torch.library.custom_op("pool::maxpool_backward", mutates_args=())
+def maxpool_backward(indices: Tensor, index: Tensor, grad: Tensor, m: int) -> Tensor:
+    raise NotImplementedError("pool::maxpool_backward has no backend for this device")
+
+
+@torch.library.register_fake("pool::maxpool_forward")
+def _(x: Tensor, index: Tensor):
+    out = x.new_empty((index.size(0), x.size(1)))
+    return out, out.new_empty(out.shape, dtype=_local_index_dtype(index.size(1)))
+
+
+@torch.library.register_fake("pool::maxpool_backward")
+def _(indices: Tensor, index: Tensor, grad: Tensor, m: int):
+    return grad.new_empty((m, grad.size(1)))
+
+
+def _local_index_dtype(k: int) -> torch.dtype:
+    """Smallest unsigned dtype that can hold a local neighbor index in [0, k)."""
+    return torch.uint8 if k <= 256 else torch.uint16 if k <= 65536 else torch.uint32
+
+
+def _check_common(x: Tensor, index: Tensor) -> None:
+    if x.dim() != 2 or index.dim() != 2:
+        raise ValueError("x and index must be 2-D tensors.")
+    if x.device != index.device:
+        raise ValueError("x and index must be on the same device.")
+    if index.dtype != torch.int64:
+        raise TypeError("index must have dtype torch.int64.")
+    if index.size(1) == 0:
+        raise ValueError("index must select at least one neighbor.")
+
+
+def _check_cuda(x: Tensor, index: Tensor) -> None:
+    _check_common(x, index)
+    if not (x.is_cuda and index.is_cuda):
+        raise ValueError("x and index must be CUDA tensors on the same device.")
+    if x.size(1) % 8 != 0:
+        raise ValueError("Channel dimension must be a multiple of 8.")
+
+
+class _MaxPool(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, x: Tensor, index: Tensor) -> Tensor:
+        out, indices = torch.ops.pool.maxpool_forward(x, index)
+        ctx.save_for_backward(indices, index)
+        ctx.m = x.size(0)
+        return out
+
+    @staticmethod
+    @once_differentiable
+    def backward(ctx, grad: Tensor):
+        indices, index = ctx.saved_tensors
+        return torch.ops.pool.maxpool_backward(indices, index, grad, ctx.m), None
+
+
+def maxpool(x: Tensor, index: Tensor) -> Tensor:
+    """Pool the maximum feature over each row's selected neighbors.
+
+    Ties resolve to the earliest neighbor (matching `torch.max(dim=1)`), and
+    NaNs propagate like `torch.max(dim=1)`.  This operation is once
+    differentiable.
+    """
+    return _MaxPool.apply(x, index)
+
+
+# Importing the backends registers their device implementations.  The CUDA
+# module defers importing the compiled extension until a CUDA tensor is used.
+from . import cpu as _cpu  # noqa: E402, F401
+from . import cuda as _cuda  # noqa: E402, F401

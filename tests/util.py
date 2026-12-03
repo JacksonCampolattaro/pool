@@ -4,6 +4,7 @@ from functools import cache
 import pytest
 import torch
 
+from pool import maxpool as dispatch_pool
 from pool.naive import maxpool as naive_pool
 
 DTYPES = [
@@ -17,7 +18,8 @@ VALUE_DTYPES = [pytest.param(dtype, id=name) for dtype, name in DTYPES]
 Pool = Callable[[torch.Tensor, torch.Tensor], torch.Tensor]
 
 DEVICE_POOLS: list[tuple[torch.device, Pool, str]] = [
-    (torch.device("cpu"), naive_pool, "cpu-naive_pool")
+    (torch.device("cpu"), naive_pool, "cpu-naive_pool"),
+    (torch.device("cpu"), dispatch_pool, "cpu-dispatch_pool"),
 ]
 CUDA_POOLS: list[Pool] = []
 
@@ -31,11 +33,12 @@ if torch.cuda.is_available():
     def compiled_cuda_pool(x: torch.Tensor, index: torch.Tensor) -> torch.Tensor:
         return compile_pool(cuda_pool)(x, index)
 
-    CUDA_POOLS = [cuda_pool, compiled_cuda_pool]
+    CUDA_POOLS = [cuda_pool, compiled_cuda_pool, dispatch_pool]
     DEVICE_POOLS += [
         (torch.device("cuda"), naive_pool, "cuda-naive_pool"),
         (torch.device("cuda"), cuda_pool, "cuda_pool"),
         (torch.device("cuda"), compiled_cuda_pool, "compiled_cuda_pool"),
+        (torch.device("cuda"), dispatch_pool, "cuda-dispatch_pool"),
     ]
 
 DEVICE_POOL_FUNCTIONS = [

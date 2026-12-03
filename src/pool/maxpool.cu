@@ -29,16 +29,17 @@ struct __builtin_align__(group_size * sizeof(T)) value_group {
   T v[group_size];
 };
 
-// Generic comparison function
+// Generic comparison function. NaNs compare greater than non-NaN values so
+// they propagate, matching torch.max(dim=1); ties keep the earlier value.
 template <typename T>
 __device__ inline bool is_greater(const T &a, const T &b) {
-  return a > b;
+  return a > b || (a != a && b == b);
 }
 
 // Specialization for half precision
 template <>
 __device__ inline bool is_greater<half>(const half &a, const half &b) {
-  return __hgt(a, b);
+  return __hgt(a, b) || (__hisnan(a) && !__hisnan(b));
 }
 
 struct launch_dims {
@@ -168,71 +169,9 @@ void maxpool_forward_impl(Tensor &output, Tensor &indices,
       });
 }
 
-void maxpool_forward_inplace(Tensor &output, Tensor &indices,
-                             const Tensor &feature, const Tensor &knn) {
-  maxpool_forward_impl<false>(output, indices, feature, knn);
-}
-
 void maxpool_forward_local_inplace(Tensor &output, Tensor &indices,
                                    const Tensor &feature, const Tensor &knn) {
   maxpool_forward_impl<true>(output, indices, feature, knn);
-}
-
-template <typename T>
-__global__ void __launch_bounds__(block)
-    maxpool_infer_kernel(T *__restrict__ output, const T *__restrict__ feature,
-                         const uint64_t *__restrict__ knn, const uint64_t k,
-                         const uint64_t N, const uint64_t C_,
-                         const uint64_t channel_groups) {
-  const uint64_t cg = blockIdx.x * blockDim.x + threadIdx.x;
-  const uint64_t n = row_index();
-  if (cg >= channel_groups || n >= N)
-    return;
-
-  const uint64_t feature_base = cg * group_size;
-  uint64_t knn_idx = n * k;
-  const uint64_t knn_end = knn_idx + k;
-  uint64_t nbr_idx = knn[knn_idx];
-
-  value_group<T> max_val =
-      *(value_group<T> *)(feature + feature_base + nbr_idx * C_);
-
-  for (++knn_idx; knn_idx < knn_end; ++knn_idx) {
-    nbr_idx = knn[knn_idx];
-    const value_group<T> valn =
-        *(value_group<T> *)(feature + feature_base + nbr_idx * C_);
-#pragma unroll
-    for (uint64_t f_idx = 0; f_idx < group_size; ++f_idx) {
-      const T val = valn.v[f_idx];
-      if (is_greater(val, max_val.v[f_idx])) {
-        max_val.v[f_idx] = val;
-      }
-    }
-  }
-
-  *(value_group<T> *)(output + n * C_ + feature_base) = max_val;
-}
-
-void maxpool_infer_inplace(Tensor &output, const Tensor &feature,
-                           const Tensor &knn) {
-  TORCH_CHECK(knn.size(1) > 0, "index must select at least one neighbor");
-  if (knn.size(0) == 0 || output.size(1) == 0)
-    return;
-  const uint64_t N = knn.size(0);
-  const uint64_t k = knn.size(1);
-  const uint64_t C = output.size(1);
-  const uint64_t channel_groups = C / group_size;
-  const launch_dims dims = make_launch_dims(channel_groups, N);
-  const c10::cuda::CUDAGuard device_guard(feature.device());
-
-  AT_DISPATCH_FLOATING_TYPES_AND2(
-      at::kHalf, at::kBFloat16, feature.scalar_type(), "maxpool_infer", [&] {
-        maxpool_infer_kernel<scalar_t>
-            <<<dims.grid, dims.block, 0, at::cuda::getCurrentCUDAStream()>>>(
-                output.data_ptr<scalar_t>(), feature.data_ptr<scalar_t>(),
-                (const uint64_t *)knn.data_ptr(), k, N, C, channel_groups);
-        C10_CUDA_KERNEL_LAUNCH_CHECK();
-      });
 }
 
 template <typename T, typename IndexT, bool Local>
@@ -315,20 +254,12 @@ void maxpool_backward_impl(Tensor &output, const Tensor &indices,
       });
 }
 
-void maxpool_backward_inplace(Tensor &output, const Tensor &indices,
-                              const Tensor &grad) {
-  maxpool_backward_impl<false>(output, indices, indices, grad);
-}
-
 void maxpool_backward_local_inplace(Tensor &output, const Tensor &indices,
                                     const Tensor &knn, const Tensor &grad) {
   maxpool_backward_impl<true>(output, indices, knn, grad);
 }
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
-  m.def("maxpool_forward_inplace", &maxpool_forward_inplace, py::call_guard<py::gil_scoped_release>());
   m.def("maxpool_forward_local_inplace", &maxpool_forward_local_inplace, py::call_guard<py::gil_scoped_release>());
-  m.def("maxpool_infer_inplace", &maxpool_infer_inplace, py::call_guard<py::gil_scoped_release>());
-  m.def("maxpool_backward_inplace", &maxpool_backward_inplace, py::call_guard<py::gil_scoped_release>());
   m.def("maxpool_backward_local_inplace", &maxpool_backward_local_inplace, py::call_guard<py::gil_scoped_release>());
 }

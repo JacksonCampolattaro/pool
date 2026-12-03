@@ -138,28 +138,11 @@ def test_validation_survives_python_optimized_mode():
 @pytest.mark.parametrize(
     "dtype", [torch.float16, torch.bfloat16, torch.float32, torch.float64]
 )
-def test_infer_op_passes_opcheck(dtype: torch.dtype, cuda_ops):
-    m, n, k, c = 16, 8, 4, 16
-    torch.library.opcheck(
-        cuda_ops.maxpool_infer_inplace.default,
-        (
-            torch.empty(n, c, device="cuda", dtype=dtype),
-            torch.randn(m, c, device="cuda", dtype=dtype),
-            torch.randint(m, size=(n, k), device="cuda"),
-        ),
-    )
-
-
-@pytest.mark.parametrize(
-    "dtype", [torch.float16, torch.bfloat16, torch.float32, torch.float64]
-)
 def test_forward_op_passes_opcheck(dtype: torch.dtype, cuda_ops):
     m, n, k, c = 16, 8, 4, 16
     torch.library.opcheck(
-        cuda_ops.maxpool_forward_inplace.default,
+        cuda_ops.maxpool_forward.default,
         (
-            torch.empty(n, c, device="cuda", dtype=dtype),
-            torch.empty(n, c, device="cuda", dtype=torch.uint32),
             torch.randn(m, c, device="cuda", dtype=dtype),
             torch.randint(m, size=(n, k), device="cuda"),
         ),
@@ -168,12 +151,13 @@ def test_forward_op_passes_opcheck(dtype: torch.dtype, cuda_ops):
 
 @pytest.mark.parametrize("dtype", [torch.float16, torch.float32, torch.float64])
 def test_backward_op_passes_opcheck(dtype: torch.dtype, cuda_ops):
-    m, n, c = 16, 8, 16
+    m, n, k, c = 16, 8, 16, 4
     torch.library.opcheck(
-        cuda_ops.maxpool_backward_inplace.default,
+        cuda_ops.maxpool_backward.default,
         (
-            torch.zeros(m, c, device="cuda", dtype=dtype),
             torch.zeros(n, c, device="cuda", dtype=torch.uint32),
+            torch.randint(m, size=(n, k), device="cuda"),
             torch.randn(n, c, device="cuda", dtype=dtype),
+            m,
         ),
     )
