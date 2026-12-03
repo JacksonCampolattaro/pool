@@ -53,6 +53,12 @@ dev = [
     "ty>=1.1.0",
 ]
 
+[tool.pytest.ini_options]
+addopts = "-m 'not benchmark'"
+markers = [
+    "benchmark: performance benchmarks, excluded from the correctness suite",
+]
+
 [tool.ruff]
 src = ["src", "tests"]
 target-version = "py311"

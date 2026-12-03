@@ -4,18 +4,11 @@ Remove items from here when completed.
 
 ## CUDA correctness
 
-- Launch kernels on `at::cuda::getCurrentCUDAStream()` instead of the legacy default stream (`src/pool/maxpool.cu`).
-- Guard kernel launches with `c10::cuda::CUDAGuard` (or `at::cuda::CUDAGuard`) so the current device matches the tensor device.
-- Add `C10_CUDA_KERNEL_LAUNCH_CHECK()` (or `cudaGetLastError`) after launches so failures surface at the call site.
-- Verify both `x` and `index` are on the same device, not just that they are CUDA tensors (`src/pool/cuda.py:61-65`).
-- Handle `k == 0` with `N > 0`; the current kernel reads `knn[knn_idx]` out of bounds.
-- Handle `C == 0`; `channel_groups == 0` produces a zero-sized block launch.
 - Add bfloat16 support to backward (`AT_DISPATCH_FLOATING_TYPES_AND(at::kHalf, ...)` at `src/pool/maxpool.cu:299-301` excludes it, so bf16 works in inference but fails in training).
 - Remove the bf16 CUDA-backward exclusion from `tests/test_backprop.py:36` once backward supports it.
 
 ## Validation
 
-- Replace bare `assert` checks in `_check_inputs` with real exceptions; they disappear under `python -O` (`src/pool/cuda.py:62-63`).
 - Validate the `knn` dtype in C++ instead of trusting the Python-side check before reinterpreting `data_ptr()` as `const uint64_t*`.
 - Validate tensor rank/shape (features `[m, c]`, index `[n, k]`) in C++ with `TORCH_CHECK`.
 - Ensure direct calls to the registered `torch.ops.pool.*` ops cannot bypass required validation.
@@ -48,11 +41,3 @@ Remove items from here when completed.
 - Add docstrings and complete type annotations; `py.typed` is shipped but the public API is largely untyped.
 - Expand `README.md` with install instructions, usage examples, API documentation, and benchmark results.
 - Add `__all__` and/or an explicit public API surface.
-
-## Testing and CI
-
-- Add CI configuration, including a CUDA-enabled job.
-- Avoid module-level CUDA skips that hide the entire suite when no GPU is present (`tests/test_cuda.py:6-7`).
-- Avoid `torch.compile` at import/collection time in `tests/util.py:22`.
-- Separate benchmarks from correctness tests, or gate them behind an explicit marker.
-- Add tests for empty tensors, `k == 0`, `C == 0`, mixed devices, non-default streams, and `python -O` behavior.

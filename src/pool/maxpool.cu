@@ -11,6 +11,8 @@
 #include <device_launch_parameters.h>
 
 #include <ATen/cuda/CUDAContext.h>
+#include <c10/cuda/CUDAException.h>
+#include <c10/cuda/CUDAGuard.h>
 #include <torch/extension.h>
 #include <torch/library.h>
 
@@ -121,10 +123,12 @@ void launch_forward(Tensor &output, Tensor &indices, const Tensor &feature,
   const uint64_t C = output.size(1);
   const uint64_t channel_groups = C / group_size;
   const launch_dims dims = make_launch_dims(channel_groups, N);
-  maxpool_forward_kernel<T, IndexT, Local><<<dims.grid, dims.block>>>(
-      output.data_ptr<T>(), indices.data_ptr<IndexT>(),
-      feature.data_ptr<T>(), (const uint64_t *)knn.data_ptr(), k, N, C,
-      channel_groups);
+  maxpool_forward_kernel<T, IndexT, Local>
+      <<<dims.grid, dims.block, 0, at::cuda::getCurrentCUDAStream()>>>(
+          output.data_ptr<T>(), indices.data_ptr<IndexT>(),
+          feature.data_ptr<T>(), (const uint64_t *)knn.data_ptr(), k, N, C,
+          channel_groups);
+  C10_CUDA_KERNEL_LAUNCH_CHECK();
 }
 
 template <typename T, bool Local>
@@ -154,8 +158,10 @@ void dispatch_forward_index(Tensor &output, Tensor &indices,
 template <bool Local>
 void maxpool_forward_impl(Tensor &output, Tensor &indices,
                           const Tensor &feature, const Tensor &knn) {
-  if (knn.size(0) == 0)
+  TORCH_CHECK(knn.size(1) > 0, "index must select at least one neighbor");
+  if (knn.size(0) == 0 || output.size(1) == 0)
     return;
+  const c10::cuda::CUDAGuard device_guard(feature.device());
   AT_DISPATCH_FLOATING_TYPES_AND2(
       at::kHalf, at::kBFloat16, feature.scalar_type(), "maxpool_forward", [&] {
         dispatch_forward_index<scalar_t, Local>(output, indices, feature, knn);
@@ -209,19 +215,23 @@ __global__ void __launch_bounds__(block)
 
 void maxpool_infer_inplace(Tensor &output, const Tensor &feature,
                            const Tensor &knn) {
-  if (knn.size(0) == 0)
+  TORCH_CHECK(knn.size(1) > 0, "index must select at least one neighbor");
+  if (knn.size(0) == 0 || output.size(1) == 0)
     return;
   const uint64_t N = knn.size(0);
   const uint64_t k = knn.size(1);
   const uint64_t C = output.size(1);
   const uint64_t channel_groups = C / group_size;
   const launch_dims dims = make_launch_dims(channel_groups, N);
+  const c10::cuda::CUDAGuard device_guard(feature.device());
 
   AT_DISPATCH_FLOATING_TYPES_AND2(
       at::kHalf, at::kBFloat16, feature.scalar_type(), "maxpool_infer", [&] {
-        maxpool_infer_kernel<scalar_t><<<dims.grid, dims.block>>>(
-            output.data_ptr<scalar_t>(), feature.data_ptr<scalar_t>(),
-            (const uint64_t *)knn.data_ptr(), k, N, C, channel_groups);
+        maxpool_infer_kernel<scalar_t>
+            <<<dims.grid, dims.block, 0, at::cuda::getCurrentCUDAStream()>>>(
+                output.data_ptr<scalar_t>(), feature.data_ptr<scalar_t>(),
+                (const uint64_t *)knn.data_ptr(), k, N, C, channel_groups);
+        C10_CUDA_KERNEL_LAUNCH_CHECK();
       });
 }
 
@@ -261,10 +271,12 @@ void launch_backward(Tensor &output, const Tensor &indices,
   const uint64_t N = indices.size(0);
   const uint64_t C = output.size(1);
   const launch_dims dims = make_launch_dims(C, N);
-  maxpool_backward_kernel<T, IndexT, Local><<<dims.grid, dims.block>>>(
-      output.data_ptr<T>(), indices.data_ptr<IndexT>(),
-      Local ? (const uint64_t *)knn.data_ptr() : nullptr, grad.data_ptr<T>(),
-      Local ? knn.size(1) : 0, N, C, C);
+  maxpool_backward_kernel<T, IndexT, Local>
+      <<<dims.grid, dims.block, 0, at::cuda::getCurrentCUDAStream()>>>(
+          output.data_ptr<T>(), indices.data_ptr<IndexT>(),
+          Local ? (const uint64_t *)knn.data_ptr() : nullptr, grad.data_ptr<T>(),
+          Local ? knn.size(1) : 0, N, C, C);
+  C10_CUDA_KERNEL_LAUNCH_CHECK();
 }
 
 template <typename T, bool Local>
@@ -294,8 +306,9 @@ void dispatch_backward_index(Tensor &output, const Tensor &indices,
 template <bool Local>
 void maxpool_backward_impl(Tensor &output, const Tensor &indices,
                            const Tensor &knn, const Tensor &grad) {
-  if (indices.size(0) == 0)
+  if (indices.size(0) == 0 || output.size(1) == 0)
     return;
+  const c10::cuda::CUDAGuard device_guard(grad.device());
   AT_DISPATCH_FLOATING_TYPES_AND(
       at::kHalf, output.scalar_type(), "maxpool_backward", [&] {
         dispatch_backward_index<scalar_t, Local>(output, indices, knn, grad);

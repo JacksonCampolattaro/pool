@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from functools import cache
 
 import pytest
 import torch
@@ -23,7 +24,13 @@ CUDA_POOLS: list[Pool] = []
 if torch.cuda.is_available():
     from pool.cuda import maxpool as cuda_pool
 
-    compiled_cuda_pool = torch.compile(cuda_pool)
+    @cache
+    def compile_pool(pool: Pool) -> Pool:
+        return torch.compile(pool)
+
+    def compiled_cuda_pool(x: torch.Tensor, index: torch.Tensor) -> torch.Tensor:
+        return compile_pool(cuda_pool)(x, index)
+
     CUDA_POOLS = [cuda_pool, compiled_cuda_pool]
     DEVICE_POOLS += [
         (torch.device("cuda"), naive_pool, "cuda-naive_pool"),
@@ -53,7 +60,11 @@ def generate_input_data(
     device = torch.device(device)
     dtype = dtype or (torch.float32 if device.type == "cpu" else torch.float16)
     x = torch.randn([m, c], device=device, dtype=dtype, requires_grad=requires_grad)
-    index = torch.randint(m, size=[n, k]).to(device=device)
+    index = (
+        torch.randint(m, size=[n, k]).to(device=device)
+        if m
+        else torch.empty(n, k, dtype=torch.int64, device=device)
+    )
     return x, index
 
 

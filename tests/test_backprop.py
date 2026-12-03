@@ -133,6 +133,7 @@ class TestBackprop:
             features.grad[3], torch.full_like(features.grad[3], 24.0)
         )
 
+    @pytest.mark.benchmark
     @pytest.mark.skipif(not torch.cuda.is_available(), reason="Benchmarks require CUDA")
     @pytest.mark.parametrize("config", TEST_CONFIGS_M_N_K_C)
     @pytest.mark.parametrize("pool_function", BENCHMARK_POOL_FUNCTIONS)

@@ -51,6 +51,7 @@ class TestInference:
         assert pooled.device == features.device
         torch.testing.assert_close(pooled, naive_pool(features, neighbors))
 
+    @pytest.mark.benchmark
     @pytest.mark.skipif(not torch.cuda.is_available(), reason="Benchmarks require CUDA")
     @pytest.mark.parametrize("config", BENCHMARK_CONFIGS_M_N_K_C)
     @pytest.mark.parametrize("pool_function", BENCHMARK_POOL_FUNCTIONS)

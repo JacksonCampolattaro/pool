@@ -38,10 +38,16 @@ Install the project and its development dependencies with uv:
 uv sync
 ```
 
-Run the test suite:
+Run the correctness test suite:
 
 ```bash
 uv run pytest
+```
+
+Benchmarks are opt-in and are excluded from the default test run:
+
+```bash
+uv run pytest -m benchmark
 ```
 
 Run the linter, formatter, and type checker:
@@ -51,5 +57,3 @@ uv run ruff check .
 uv run ruff format .
 uv run ty check .
 ```
-
-These checks also run in CI.

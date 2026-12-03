@@ -75,9 +75,15 @@ def _(output, indices, index, grad):
 
 
 def _check_inputs(x: Tensor, index: Tensor) -> None:
-    assert x.is_cuda and index.is_cuda
-    assert index.dtype == torch.int64
-    if x.shape[-1] % 8 != 0:
+    if x.dim() != 2 or index.dim() != 2:
+        raise ValueError("x and index must be 2-D tensors.")
+    if not (x.is_cuda and index.is_cuda and x.device == index.device):
+        raise ValueError("x and index must be CUDA tensors on the same device.")
+    if index.dtype != torch.int64:
+        raise TypeError("index must have dtype torch.int64.")
+    if index.size(1) == 0:
+        raise ValueError("index must select at least one neighbor.")
+    if x.size(1) % 8 != 0:
         raise ValueError("Channel dimension must be a multiple of 8.")
 
 
