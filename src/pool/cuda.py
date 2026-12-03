@@ -34,7 +34,7 @@ def _(output, indices, x, index):
     return
 
 @torch.library.custom_op("pool::maxpool_backward_inplace", mutates_args={'output'})
-def maxpool_backward_inplace(output: Tensor, indices: Tensor, grad: Tensor) -> Tensor:
+def maxpool_backward_inplace(output: Tensor, indices: Tensor, grad: Tensor) -> None:
     return cuda.maxpool_backward_inplace(output, indices, grad)
  
 @torch.library.register_fake("pool::maxpool_backward_inplace")
@@ -50,10 +50,8 @@ class MaxPool(Function):
         assert x.is_cuda and index.is_cuda
         x, index = x.contiguous(), index.contiguous()
         assert index.dtype == torch.int64 # TODO: maybe other index types could be supported?
-        if x.dtype == torch.half and x.shape[-1] % 8 != 0:
-            raise ValueError("For float16, channel dimension must be a multiple of 8.")
-        elif x.dtype == torch.float32 and x.shape[-1] % 4 != 0:
-            raise ValueError("For float32, channel dimension must be a multiple of 4.")
+        if x.shape[-1] % 8 != 0:
+            raise ValueError("Channel dimension must be a multiple of 8.")
 
         out = torch.empty((index.size(0), x.size(-1)), dtype=x.dtype, device=x.device)
         ctx.m = x.size(0)

@@ -84,8 +84,6 @@ __global__ void __launch_bounds__(block)
     }
   }
 
-  const value_group<T> valn =
-      *(value_group<T> *)(feature + feature_base + n * C_);
   for (uint64_t f_idx = 0; f_idx < group_size; ++f_idx) {
     indices[feature_base + n * C_ + f_idx] = max_idx[f_idx];
   }
