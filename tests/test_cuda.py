@@ -29,10 +29,11 @@ def cuda_ops(cuda_pool: Callable):
 @pytest.mark.parametrize(
     "dtype", [torch.float16, torch.bfloat16, torch.float32, torch.float64]
 )
+@pytest.mark.parametrize("channels", [1, 7, 12, 15])
 def test_rejects_channel_counts_that_are_not_a_multiple_of_eight(
-    dtype: torch.dtype, cuda_pool: Callable
+    dtype: torch.dtype, channels: int, cuda_pool: Callable
 ):
-    features = torch.randn(4, 12, device="cuda", dtype=dtype)
+    features = torch.randn(4, channels, device="cuda", dtype=dtype)
     neighbors = torch.randint(4, size=(2, 3), device="cuda")
 
     with pytest.raises(ValueError, match="multiple of 8"):
@@ -89,6 +90,19 @@ def test_non_contiguous_inputs_match_naive(dtype: torch.dtype, cuda_pool: Callab
     (pooled_ref**2).sum().backward()
 
     torch.testing.assert_close(features.grad, features_ref.grad)
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.float32, torch.float64])
+def test_rejects_contiguous_but_misaligned_storage(
+    dtype: torch.dtype, cuda_pool: Callable
+):
+    storage = torch.randn(4 * 8 + 1, device="cuda", dtype=dtype)
+    features = storage[1:].view(4, 8)
+    neighbors = torch.randint(4, size=(3, 2), device="cuda")
+    assert features.is_contiguous()
+
+    with pytest.raises(RuntimeError, match="aligned"):
+        cuda_pool(features, neighbors)
 
 
 def test_runs_on_a_non_default_stream(cuda_pool: Callable):

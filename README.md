@@ -28,9 +28,10 @@ out = maxpool(x, index)  # shape: (4096, 128)
 ```
 
 `index` selects the neighbors pooled for each output row. The CUDA backend
-requires the last dimension of `x` to be a multiple of 8; the CPU backend has
-no such restriction. Ties resolve to the earliest neighbor and NaNs propagate,
-matching `torch.max(dim=1)`.
+uses vectorized loads, so the last dimension of `x` must be a multiple of 8 and
+its storage must be aligned to 8 elements; clone tensors with a misaligned
+storage offset before calling it. Ties resolve to the earliest neighbor and
+NaNs propagate, matching `torch.max(dim=1)`.
 
 ## Development
 

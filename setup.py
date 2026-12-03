@@ -15,7 +15,7 @@ setup(
             "pool._C",
             sources=["src/pool/maxpool.cu"],
             extra_compile_args={
-                "cxx": ["-O3", "-mavx2", "-funroll-loops"],
+                "cxx": ["-O3", "-funroll-loops"],
                 "nvcc": ["-O3"],
             },
         )

@@ -22,8 +22,13 @@ using torch::Tensor;
 
 
 constexpr uint64_t group_size = 8;
+// Every CUDA device supports at least 1024 threads per block and 65535 blocks
+// in grid.y and grid.z, so these constants are portable.
 constexpr uint64_t block = 512;
 constexpr uint64_t max_grid_y = 65535;
+constexpr uint64_t max_grid_z = 65535;
+static_assert(block <= 1024);
+static_assert(max_grid_y <= 65535 && max_grid_z <= 65535);
 
 template <typename T>
 struct __builtin_align__(group_size * sizeof(T)) value_group {
@@ -127,6 +132,7 @@ inline launch_dims make_launch_dims(uint64_t channel_groups, uint64_t N) {
   const uint64_t tiles = (N + by - 1) / by;
   const uint64_t gy = std::min<uint64_t>(tiles, max_grid_y);
   const uint64_t gz = (tiles + gy - 1) / gy;
+  TORCH_CHECK(gz <= max_grid_z, "too many rows for a single kernel launch");
   return {dim3(bx, by), dim3((channel_groups + bx - 1) / bx, gy, gz)};
 }
 
@@ -188,6 +194,17 @@ __global__ void __launch_bounds__(block)
   *(value_group<T> *)(output + out_base) = max_val;
 }
 
+// A contiguous tensor can still have a storage offset that breaks the vector
+// loads' alignment.  Fail loudly rather than silently running a slower path.
+template <typename T>
+inline void check_alignment(const char *name, const Tensor &tensor) {
+  TORCH_CHECK(reinterpret_cast<uintptr_t>(tensor.data_ptr<T>()) %
+                      (group_size * sizeof(T)) ==
+                  0,
+              name, " must be aligned to ", group_size * sizeof(T),
+              " bytes; clone it to obtain aligned storage");
+}
+
 template <typename T, typename IndexT, bool Local>
 void launch_forward(Tensor &output, Tensor &indices, const Tensor &feature,
                     const Tensor &knn) {
@@ -196,6 +213,8 @@ void launch_forward(Tensor &output, Tensor &indices, const Tensor &feature,
   const uint64_t C = output.size(1);
   const uint64_t channel_groups = C / group_size;
   const launch_dims dims = make_launch_dims(channel_groups, N);
+  check_alignment<T>("feature", feature);
+  check_alignment<T>("output", output);
   maxpool_forward_kernel<T, IndexT, Local>
       <<<dims.grid, dims.block, 0, at::cuda::getCurrentCUDAStream()>>>(
           output.data_ptr<T>(), indices.data_ptr<IndexT>(),
@@ -282,6 +301,7 @@ void launch_backward(Tensor &output, const Tensor &indices,
   const uint64_t N = indices.size(0);
   const uint64_t C = output.size(1);
   const launch_dims dims = make_launch_dims(C, N);
+  check_alignment<T>("output", output);
   maxpool_backward_kernel<T, IndexT, Local>
       <<<dims.grid, dims.block, 0, at::cuda::getCurrentCUDAStream()>>>(
           output.data_ptr<T>(), indices.data_ptr<IndexT>(),
