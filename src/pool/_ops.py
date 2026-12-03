@@ -11,28 +11,33 @@ import torch
 from torch import Tensor
 from torch.autograd.function import once_differentiable
 
-__all__ = ["maxpool"]
+__all__ = ["maxpool", "minpool", "sumpool", "avgpool", "meanpool"]
+
+_POOL_NAMES = ("maxpool", "minpool", "sumpool", "avgpool")
 
 
-@torch.library.custom_op("pool::maxpool_forward", mutates_args=())
-def maxpool_forward(x: Tensor, index: Tensor) -> tuple[Tensor, Tensor]:
-    raise NotImplementedError("pool::maxpool_forward has no backend for this device")
+def _forward(x: Tensor, index: Tensor) -> tuple[Tensor, Tensor]:
+    raise NotImplementedError("pool forward has no backend for this device")
 
 
-@torch.library.custom_op("pool::maxpool_backward", mutates_args=())
-def maxpool_backward(indices: Tensor, index: Tensor, grad: Tensor, m: int) -> Tensor:
-    raise NotImplementedError("pool::maxpool_backward has no backend for this device")
+def _backward(indices: Tensor, index: Tensor, grad: Tensor, m: int) -> Tensor:
+    raise NotImplementedError("pool backward has no backend for this device")
 
 
-@torch.library.register_fake("pool::maxpool_forward")
-def _(x: Tensor, index: Tensor) -> tuple[Tensor, Tensor]:
+def _forward_fake(x: Tensor, index: Tensor) -> tuple[Tensor, Tensor]:
     out = x.new_empty((index.size(0), x.size(1)))
     return out, out.new_empty(out.shape, dtype=_local_index_dtype(index.size(1)))
 
 
-@torch.library.register_fake("pool::maxpool_backward")
-def _(indices: Tensor, index: Tensor, grad: Tensor, m: int) -> Tensor:
+def _backward_fake(indices: Tensor, index: Tensor, grad: Tensor, m: int) -> Tensor:
     return grad.new_empty((m, grad.size(1)))
+
+
+for _name in _POOL_NAMES:
+    torch.library.custom_op(f"pool::{_name}_forward", mutates_args=())(_forward)
+    torch.library.custom_op(f"pool::{_name}_backward", mutates_args=())(_backward)
+    torch.library.register_fake(f"pool::{_name}_forward")(_forward_fake)
+    torch.library.register_fake(f"pool::{_name}_backward")(_backward_fake)
 
 
 def _local_index_dtype(k: int) -> torch.dtype:
@@ -76,19 +81,31 @@ def _check_backward(indices: Tensor, index: Tensor, grad: Tensor) -> None:
         raise ValueError("index and grad must have the same number of rows.")
 
 
-class _MaxPool(torch.autograd.Function):
-    @staticmethod
-    def forward(ctx: Any, x: Tensor, index: Tensor) -> Tensor:
-        out, indices = torch.ops.pool.maxpool_forward(x, index)
-        ctx.save_for_backward(indices, index)
-        ctx.m = x.size(0)
-        return out
+def _make_pool(name: str) -> Any:
+    forward = getattr(torch.ops.pool, f"{name}_forward")
+    backward = getattr(torch.ops.pool, f"{name}_backward")
 
-    @staticmethod
-    @once_differentiable
-    def backward(ctx: Any, grad: Tensor) -> tuple[Tensor, None]:
-        indices, index = ctx.saved_tensors
-        return torch.ops.pool.maxpool_backward(indices, index, grad, ctx.m), None
+    class _Pool(torch.autograd.Function):
+        @staticmethod
+        def forward(ctx: Any, x: Tensor, index: Tensor) -> Tensor:
+            out, indices = forward(x, index)
+            ctx.save_for_backward(indices, index)
+            ctx.m = x.size(0)
+            return out
+
+        @staticmethod
+        @once_differentiable
+        def backward(ctx: Any, grad: Tensor) -> tuple[Tensor, None]:
+            indices, index = ctx.saved_tensors
+            return backward(indices, index, grad, ctx.m), None
+
+    return _Pool.apply
+
+
+_maxpool = _make_pool("maxpool")
+_minpool = _make_pool("minpool")
+_sumpool = _make_pool("sumpool")
+_avgpool = _make_pool("avgpool")
 
 
 def maxpool(x: Tensor, index: Tensor) -> Tensor:
@@ -109,7 +126,38 @@ def maxpool(x: Tensor, index: Tensor) -> Tensor:
     rows of ``x``, accumulating where a row is selected more than once.  This
     operation is once differentiable.
     """
-    return _MaxPool.apply(x, index)
+    return _maxpool(x, index)
+
+
+def minpool(x: Tensor, index: Tensor) -> Tensor:
+    """Pool the minimum feature over each row's selected neighbors.
+
+    Ties resolve to the earliest neighbor and NaNs propagate, matching
+    `torch.min(dim=1)`.  See `pool.maxpool` for the argument and gradient
+    conventions.
+    """
+    return _minpool(x, index)
+
+
+def sumpool(x: Tensor, index: Tensor) -> Tensor:
+    """Sum the features over each row's selected neighbors.
+
+    Duplicate neighbors are counted once per occurrence.  See `pool.maxpool`
+    for the argument conventions.
+    """
+    return _sumpool(x, index)
+
+
+def avgpool(x: Tensor, index: Tensor) -> Tensor:
+    """Average the features over each row's selected neighbors.
+
+    Duplicate neighbors are counted once per occurrence.  See `pool.maxpool`
+    for the argument conventions.
+    """
+    return _avgpool(x, index)
+
+
+meanpool = avgpool
 
 
 # Importing the backends registers their device implementations.  The CUDA

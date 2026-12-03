@@ -1,6 +1,7 @@
-"""Optimized KNN max pooling for PyTorch.
+"""Optimized KNN pooling for PyTorch.
 
-The public API is the device-dispatched `maxpool` function::
+The public API is the device-dispatched `maxpool`, `minpool`, `sumpool`, and
+`avgpool` functions::
 
     import torch
     from pool import maxpool
@@ -13,6 +14,6 @@ Device-specific entry points live in `pool.cpu` and `pool.cuda`, and
 `pool.naive` provides the materializing reference implementation.
 """
 
-from ._ops import maxpool
+from ._ops import avgpool, maxpool, meanpool, minpool, sumpool
 
-__all__ = ["maxpool"]
+__all__ = ["maxpool", "minpool", "sumpool", "avgpool", "meanpool"]

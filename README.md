@@ -1,9 +1,9 @@
 # pool
 
-An optimized implementation of KNN max pooling for PyTorch.
+An optimized implementation of KNN pooling for PyTorch.
 
-For each output row, `pool` takes the elementwise maximum over a set of
-neighbor rows of a feature matrix. It is useful in point-cloud and graph
+For each output row, `pool` reduces a set of neighbor rows of a feature matrix
+with `max`, `min`, `sum`, or `avg`. It is useful in point-cloud and graph
 networks, where each point aggregates features from its k nearest neighbors.
 
 ## Installation
@@ -28,13 +28,19 @@ is built for the compute capabilities visible at install time.
 
 ```python
 import torch
-from pool import maxpool
+from pool import avgpool, maxpool, minpool, sumpool
 
 x = torch.randn(8192, 128, device="cuda", dtype=torch.float16)
 index = torch.randint(8192, size=(4096, 24), device="cuda")
 
 out = maxpool(x, index)  # shape: (4096, 128)
+out = minpool(x, index)
+out = sumpool(x, index)
+out = avgpool(x, index)  # alias: meanpool
 ```
+
+For `maxpool` and `minpool`, ties resolve to the earliest neighbor. `sumpool`
+and `avgpool` count duplicate neighbors once per occurrence.
 
 ## Benchmarks
 

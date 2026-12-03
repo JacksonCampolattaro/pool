@@ -1,7 +1,7 @@
 [project]
 name = "pool"
 version = "0.1.1"
-description = "An optimized implementation of KNN pooling in pytorch"
+description = "An optimized implementation of KNN max, min, sum, and average pooling in pytorch"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
