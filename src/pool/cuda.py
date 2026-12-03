@@ -1,10 +1,10 @@
 import torch
 from torch import Tensor
+from torch.amp import custom_bwd, custom_fwd
 from torch.autograd import Function
-from torch.amp import custom_fwd, custom_bwd
 
 try:
-    from . import _C as cuda
+    from . import _C as cuda  # ty: ignore[missing-module-member]
 except ImportError as error:
     raise ImportError(
         "pool's CUDA extension is unavailable. Reinstall it with a CUDA "
@@ -12,41 +12,62 @@ except ImportError as error:
     ) from error
 
 
-@torch.library.custom_op("pool::maxpool_infer_inplace", mutates_args={'output'})
+@torch.library.custom_op("pool::maxpool_infer_inplace", mutates_args={"output"})
 def maxpool_infer_inplace(output: Tensor, x: Tensor, index: Tensor) -> None:
     return cuda.maxpool_infer_inplace(output, x, index)
+
 
 @torch.library.register_fake("pool::maxpool_infer_inplace")
 def _(output, x, index):
     return
 
-@torch.library.custom_op("pool::maxpool_forward_inplace", mutates_args={'output', 'indices'})
-def maxpool_forward_inplace(output: Tensor, indices: Tensor, x: Tensor, index: Tensor) -> None:
+
+@torch.library.custom_op(
+    "pool::maxpool_forward_inplace", mutates_args={"output", "indices"}
+)
+def maxpool_forward_inplace(
+    output: Tensor, indices: Tensor, x: Tensor, index: Tensor
+) -> None:
     return cuda.maxpool_forward_inplace(output, indices, x, index)
+
 
 @torch.library.register_fake("pool::maxpool_forward_inplace")
 def _(output, indices, x, index):
     return
 
-@torch.library.custom_op("pool::maxpool_forward_local_inplace", mutates_args={'output', 'indices'})
-def maxpool_forward_local_inplace(output: Tensor, indices: Tensor, x: Tensor, index: Tensor) -> None:
+
+@torch.library.custom_op(
+    "pool::maxpool_forward_local_inplace", mutates_args={"output", "indices"}
+)
+def maxpool_forward_local_inplace(
+    output: Tensor, indices: Tensor, x: Tensor, index: Tensor
+) -> None:
     return cuda.maxpool_forward_local_inplace(output, indices, x, index)
+
 
 @torch.library.register_fake("pool::maxpool_forward_local_inplace")
 def _(output, indices, x, index):
     return
 
-@torch.library.custom_op("pool::maxpool_backward_inplace", mutates_args={'output'})
+
+@torch.library.custom_op("pool::maxpool_backward_inplace", mutates_args={"output"})
 def maxpool_backward_inplace(output: Tensor, indices: Tensor, grad: Tensor) -> None:
     return cuda.maxpool_backward_inplace(output, indices, grad)
+
 
 @torch.library.register_fake("pool::maxpool_backward_inplace")
 def _(output, indices, grad):
     return
 
-@torch.library.custom_op("pool::maxpool_backward_local_inplace", mutates_args={'output'})
-def maxpool_backward_local_inplace(output: Tensor, indices: Tensor, index: Tensor, grad: Tensor) -> None:
+
+@torch.library.custom_op(
+    "pool::maxpool_backward_local_inplace", mutates_args={"output"}
+)
+def maxpool_backward_local_inplace(
+    output: Tensor, indices: Tensor, index: Tensor, grad: Tensor
+) -> None:
     return cuda.maxpool_backward_local_inplace(output, indices, index, grad)
+
 
 @torch.library.register_fake("pool::maxpool_backward_local_inplace")
 def _(output, indices, index, grad):
@@ -61,13 +82,18 @@ def _check_inputs(x: Tensor, index: Tensor) -> None:
 
 
 def _index_dtype(limit: int) -> torch.dtype:
-    return torch.uint8 if limit <= 256 else torch.uint16 if limit <= 65536 else torch.uint32
+    return (
+        torch.uint8
+        if limit <= 256
+        else torch.uint16
+        if limit <= 65536
+        else torch.uint32
+    )
 
 
 class MaxPool(Function):
-
     @staticmethod
-    @custom_fwd(device_type='cuda')
+    @custom_fwd(device_type="cuda")
     def forward(ctx, x: torch.Tensor, index: torch.Tensor) -> torch.Tensor:
         _check_inputs(x, index)
         x, index = x.contiguous(), index.contiguous()
@@ -89,7 +115,7 @@ class MaxPool(Function):
         return out
 
     @staticmethod
-    @custom_bwd(device_type='cuda')
+    @custom_bwd(device_type="cuda")
     def backward(ctx, grad: torch.Tensor):
         grad = grad.contiguous()
         indices, index = ctx.saved_tensors

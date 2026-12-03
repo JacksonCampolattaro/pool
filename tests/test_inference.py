@@ -1,4 +1,4 @@
-from typing import Callable
+from collections.abc import Callable
 
 import pytest
 import torch
@@ -25,12 +25,12 @@ BENCHMARK_CONFIGS_M_N_K_C = [
     (1024 * 256, 1024 * 256, 24, 64),
 ]
 
-class TestInference:
 
-    @pytest.mark.parametrize('config', TEST_CONFIGS_M_N_K_C)
-    @pytest.mark.parametrize('device,pool_function', DEVICE_POOL_FUNCTIONS)
-    @pytest.mark.parametrize('requires_grad', [True, False])
-    @pytest.mark.parametrize('dtype', VALUE_DTYPES)
+class TestInference:
+    @pytest.mark.parametrize("config", TEST_CONFIGS_M_N_K_C)
+    @pytest.mark.parametrize("device,pool_function", DEVICE_POOL_FUNCTIONS)
+    @pytest.mark.parametrize("requires_grad", [True, False])
+    @pytest.mark.parametrize("dtype", VALUE_DTYPES)
     def test_inference_correctness(
         self,
         device: torch.device,
@@ -40,7 +40,9 @@ class TestInference:
         dtype: torch.dtype,
     ):
         m, n, k, c = config
-        features, neighbors = generate_input_data(*config, device=device, dtype=dtype, requires_grad=requires_grad)
+        features, neighbors = generate_input_data(
+            *config, device=device, dtype=dtype, requires_grad=requires_grad
+        )
 
         pooled = pool_function(features, neighbors)
 
@@ -50,8 +52,8 @@ class TestInference:
         torch.testing.assert_close(pooled, naive_pool(features, neighbors))
 
     @pytest.mark.skipif(not torch.cuda.is_available(), reason="Benchmarks require CUDA")
-    @pytest.mark.parametrize('config', BENCHMARK_CONFIGS_M_N_K_C)
-    @pytest.mark.parametrize('pool_function', BENCHMARK_POOL_FUNCTIONS)
+    @pytest.mark.parametrize("config", BENCHMARK_CONFIGS_M_N_K_C)
+    @pytest.mark.parametrize("pool_function", BENCHMARK_POOL_FUNCTIONS)
     def test_inference_speed(
         self,
         benchmark,

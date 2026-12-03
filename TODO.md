@@ -45,11 +45,9 @@ Remove items from here when completed.
 
 ## Naming and API
 
-- Rename the generic top-level package `pool`, the `maxpool` function, and the `MaxPool` class to avoid collisions with `torch.nn` pooling concepts (`src/pool/__init__.py`, `src/pool/cuda.py:72`).
 - Add docstrings and complete type annotations; `py.typed` is shipped but the public API is largely untyped.
 - Expand `README.md` with install instructions, usage examples, API documentation, and benchmark results.
 - Add `__all__` and/or an explicit public API surface.
-- Add `__version__` consistent with `pyproject.toml`.
 
 ## Testing and CI
 

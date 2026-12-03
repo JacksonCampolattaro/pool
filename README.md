@@ -29,3 +29,27 @@ out = maxpool(x, index)  # shape: (4096, 128)
 
 `index` selects the neighbors pooled for each output row, and the last
 dimension of `x` must be a multiple of 8.
+
+## Development
+
+Install the project and its development dependencies with uv:
+
+```bash
+uv sync
+```
+
+Run the test suite:
+
+```bash
+uv run pytest
+```
+
+Run the linter, formatter, and type checker:
+
+```bash
+uv run ruff check .
+uv run ruff format .
+uv run ty check .
+```
+
+These checks also run in CI.

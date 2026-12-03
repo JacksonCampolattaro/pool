@@ -7,11 +7,11 @@ from tests.util import generate_input_data
 
 
 def test_dispatches_to_naive_on_cpu():
-    features, neighbors = generate_input_data(16, 8, 4, 8, device='cpu')
+    features, neighbors = generate_input_data(16, 8, 4, 8, device="cpu")
 
     pooled = maxpool(features, neighbors)
 
-    assert pooled.device.type == 'cpu'
+    assert pooled.device.type == "cpu"
     torch.testing.assert_close(pooled, naive_pool(features, neighbors))
 
 
@@ -19,7 +19,7 @@ def test_dispatches_to_naive_on_cpu():
 def test_dispatches_to_cuda_on_cuda():
     from pool.cuda import maxpool as cuda_pool
 
-    features, neighbors = generate_input_data(16, 8, 4, 8, device='cuda')
+    features, neighbors = generate_input_data(16, 8, 4, 8, device="cuda")
 
     pooled = maxpool(features, neighbors)
 
