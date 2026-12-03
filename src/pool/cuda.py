@@ -12,7 +12,7 @@ cuda = cpp_extension.load(
         os.path.join(os.path.dirname(__file__), 'maxpool.cu'),
     ],
     extra_cflags=["-O3", "-mavx2", "-funroll-loops"],
-    extra_cuda_cflags=["-Xptxas", "-v"],
+    extra_cuda_cflags=["-O3"],
     verbose=False,
 )
 
@@ -20,7 +20,7 @@ cuda = cpp_extension.load(
 @torch.library.custom_op("pool::maxpool_infer_inplace", mutates_args={'output'})
 def maxpool_infer_inplace(output: Tensor, x: Tensor, index: Tensor) -> None:
     return cuda.maxpool_infer_inplace(output, x, index)
- 
+
 @torch.library.register_fake("pool::maxpool_infer_inplace")
 def _(output, x, index):
     return
@@ -28,18 +28,45 @@ def _(output, x, index):
 @torch.library.custom_op("pool::maxpool_forward_inplace", mutates_args={'output', 'indices'})
 def maxpool_forward_inplace(output: Tensor, indices: Tensor, x: Tensor, index: Tensor) -> None:
     return cuda.maxpool_forward_inplace(output, indices, x, index)
- 
+
 @torch.library.register_fake("pool::maxpool_forward_inplace")
+def _(output, indices, x, index):
+    return
+
+@torch.library.custom_op("pool::maxpool_forward_local_inplace", mutates_args={'output', 'indices'})
+def maxpool_forward_local_inplace(output: Tensor, indices: Tensor, x: Tensor, index: Tensor) -> None:
+    return cuda.maxpool_forward_local_inplace(output, indices, x, index)
+
+@torch.library.register_fake("pool::maxpool_forward_local_inplace")
 def _(output, indices, x, index):
     return
 
 @torch.library.custom_op("pool::maxpool_backward_inplace", mutates_args={'output'})
 def maxpool_backward_inplace(output: Tensor, indices: Tensor, grad: Tensor) -> None:
     return cuda.maxpool_backward_inplace(output, indices, grad)
- 
+
 @torch.library.register_fake("pool::maxpool_backward_inplace")
 def _(output, indices, grad):
     return
+
+@torch.library.custom_op("pool::maxpool_backward_local_inplace", mutates_args={'output'})
+def maxpool_backward_local_inplace(output: Tensor, indices: Tensor, index: Tensor, grad: Tensor) -> None:
+    return cuda.maxpool_backward_local_inplace(output, indices, index, grad)
+
+@torch.library.register_fake("pool::maxpool_backward_local_inplace")
+def _(output, indices, index, grad):
+    return
+
+
+def _check_inputs(x: Tensor, index: Tensor) -> None:
+    assert x.is_cuda and index.is_cuda
+    assert index.dtype == torch.int64
+    if x.shape[-1] % 8 != 0:
+        raise ValueError("Channel dimension must be a multiple of 8.")
+
+
+def _index_dtype(limit: int) -> torch.dtype:
+    return torch.uint8 if limit <= 256 else torch.uint16 if limit <= 65536 else torch.uint32
 
 
 class MaxPool(Function):
@@ -47,20 +74,22 @@ class MaxPool(Function):
     @staticmethod
     @custom_fwd(device_type='cuda')
     def forward(ctx, x: torch.Tensor, index: torch.Tensor) -> torch.Tensor:
-        assert x.is_cuda and index.is_cuda
+        _check_inputs(x, index)
         x, index = x.contiguous(), index.contiguous()
-        assert index.dtype == torch.int64 # TODO: maybe other index types could be supported?
-        if x.shape[-1] % 8 != 0:
-            raise ValueError("Channel dimension must be a multiple of 8.")
 
         out = torch.empty((index.size(0), x.size(-1)), dtype=x.dtype, device=x.device)
         ctx.m = x.size(0)
         if ctx.needs_input_grad[0]:
-            indices = torch.empty_like(out, dtype=torch.uint32)
-            maxpool_forward_inplace(out, indices, x, index)
-            ctx.save_for_backward(indices)
-        else:
+            indices = torch.empty_like(out, dtype=_index_dtype(index.size(-1)))
+            if torch.compiler.is_compiling():
+                maxpool_forward_local_inplace(out, indices, x, index)
+            else:
+                cuda.maxpool_forward_local_inplace(out, indices, x, index)
+            ctx.save_for_backward(indices, index)
+        elif torch.compiler.is_compiling():
             maxpool_infer_inplace(out, x, index)
+        else:
+            cuda.maxpool_infer_inplace(out, x, index)
 
         return out
 
@@ -68,9 +97,20 @@ class MaxPool(Function):
     @custom_bwd(device_type='cuda')
     def backward(ctx, grad: torch.Tensor):
         grad = grad.contiguous()
-        indices, = ctx.saved_tensors
+        indices, index = ctx.saved_tensors
         out = torch.zeros((ctx.m, grad.size(-1)), dtype=grad.dtype, device=grad.device)
-        maxpool_backward_inplace(out, indices, grad)
+        if torch.compiler.is_compiling():
+            maxpool_backward_local_inplace(out, indices, index, grad)
+        else:
+            cuda.maxpool_backward_local_inplace(out, indices, index, grad)
         return out, None
 
-maxpool = MaxPool.apply
+
+def maxpool(x: Tensor, index: Tensor):
+    if x.requires_grad or torch.compiler.is_compiling():
+        return MaxPool.apply(x, index)
+    _check_inputs(x, index)
+    x, index = x.contiguous(), index.contiguous()
+    out = torch.empty((index.size(0), x.size(-1)), dtype=x.dtype, device=x.device)
+    cuda.maxpool_infer_inplace(out, x, index)
+    return out
