@@ -176,11 +176,7 @@ __global__ void __launch_bounds__(block)
 
   value_group<T> accumulator =
       *(value_group<T> *)(feature + feature_base + nbr_idx * C_);
-  uint32_t selected_idx[group_size];
-#pragma unroll
-  for (uint64_t f_idx = 0; f_idx < group_size; ++f_idx) {
-    selected_idx[f_idx] = 0;
-  }
+  uint32_t selected_idx[group_size] = {};
   if constexpr (Kind == pool_kind::max || Kind == pool_kind::min) {
     const uint32_t first = Local ? 0 : static_cast<uint32_t>(nbr_idx);
 #pragma unroll
@@ -260,28 +256,31 @@ void launch_forward(Tensor &output, Tensor &indices, const Tensor &feature,
   C10_CUDA_KERNEL_LAUNCH_CHECK();
 }
 
+template <typename Function>
+void dispatch_index_dtype(at::ScalarType dtype, Function &&function) {
+  switch (dtype) {
+  case at::kByte:
+    return function(uint8_t{});
+  case at::kUInt16:
+    return function(uint16_t{});
+  case at::kUInt32:
+    return function(uint32_t{});
+  case at::kShort:
+    return function(int16_t{});
+  case at::kInt:
+    return function(int32_t{});
+  default:
+    TORCH_CHECK(false, "Unsupported index dtype: ", dtype);
+  }
+}
+
 template <typename T, pool_kind Kind, bool Local>
 void dispatch_forward_index(Tensor &output, Tensor &indices,
                             const Tensor &feature, const Tensor &knn) {
-  switch (indices.scalar_type()) {
-  case at::kByte:
-    launch_forward<T, uint8_t, Kind, Local>(output, indices, feature, knn);
-    break;
-  case at::kUInt16:
-    launch_forward<T, uint16_t, Kind, Local>(output, indices, feature, knn);
-    break;
-  case at::kUInt32:
-    launch_forward<T, uint32_t, Kind, Local>(output, indices, feature, knn);
-    break;
-  case at::kShort:
-    launch_forward<T, int16_t, Kind, Local>(output, indices, feature, knn);
-    break;
-  case at::kInt:
-    launch_forward<T, int32_t, Kind, Local>(output, indices, feature, knn);
-    break;
-  default:
-    TORCH_CHECK(false, "Unsupported index dtype: ", indices.scalar_type());
-  }
+  dispatch_index_dtype(indices.scalar_type(), [&](auto index) {
+    launch_forward<T, decltype(index), Kind, Local>(output, indices, feature,
+                                                    knn);
+  });
 }
 
 template <pool_kind Kind, bool Local>
@@ -298,24 +297,10 @@ void pool_forward_impl(Tensor &output, Tensor &indices, const Tensor &feature,
       });
 }
 
-void maxpool_forward_local_inplace(Tensor &output, Tensor &indices,
-                                   const Tensor &feature, const Tensor &knn) {
-  pool_forward_impl<pool_kind::max, true>(output, indices, feature, knn);
-}
-
-void minpool_forward_local_inplace(Tensor &output, Tensor &indices,
-                                   const Tensor &feature, const Tensor &knn) {
-  pool_forward_impl<pool_kind::min, true>(output, indices, feature, knn);
-}
-
-void sumpool_forward_local_inplace(Tensor &output, Tensor &indices,
-                                   const Tensor &feature, const Tensor &knn) {
-  pool_forward_impl<pool_kind::sum, true>(output, indices, feature, knn);
-}
-
-void avgpool_forward_local_inplace(Tensor &output, Tensor &indices,
-                                   const Tensor &feature, const Tensor &knn) {
-  pool_forward_impl<pool_kind::avg, true>(output, indices, feature, knn);
+template <pool_kind Kind>
+void forward_local_inplace(Tensor &output, Tensor &indices,
+                           const Tensor &feature, const Tensor &knn) {
+  pool_forward_impl<Kind, true>(output, indices, feature, knn);
 }
 
 // Half atomics are only guaranteed for half2, so pair adjacent channels.
@@ -384,25 +369,9 @@ void launch_backward(Tensor &output, const Tensor &indices, const Tensor &knn,
 template <typename T, pool_kind Kind, bool Local>
 void dispatch_backward_index(Tensor &output, const Tensor &indices,
                              const Tensor &knn, const Tensor &grad) {
-  switch (indices.scalar_type()) {
-  case at::kByte:
-    launch_backward<T, uint8_t, Kind, Local>(output, indices, knn, grad);
-    break;
-  case at::kUInt16:
-    launch_backward<T, uint16_t, Kind, Local>(output, indices, knn, grad);
-    break;
-  case at::kUInt32:
-    launch_backward<T, uint32_t, Kind, Local>(output, indices, knn, grad);
-    break;
-  case at::kShort:
-    launch_backward<T, int16_t, Kind, Local>(output, indices, knn, grad);
-    break;
-  case at::kInt:
-    launch_backward<T, int32_t, Kind, Local>(output, indices, knn, grad);
-    break;
-  default:
-    TORCH_CHECK(false, "Unsupported index dtype: ", indices.scalar_type());
-  }
+  dispatch_index_dtype(indices.scalar_type(), [&](auto index) {
+    launch_backward<T, decltype(index), Kind, Local>(output, indices, knn, grad);
+  });
 }
 
 template <pool_kind Kind, bool Local>
@@ -419,33 +388,31 @@ void pool_backward_impl(Tensor &output, const Tensor &indices,
       });
 }
 
-void maxpool_backward_local_inplace(Tensor &output, const Tensor &indices,
-                                    const Tensor &knn, const Tensor &grad) {
-  pool_backward_impl<pool_kind::max, true>(output, indices, knn, grad);
-}
-
-void minpool_backward_local_inplace(Tensor &output, const Tensor &indices,
-                                    const Tensor &knn, const Tensor &grad) {
-  pool_backward_impl<pool_kind::min, true>(output, indices, knn, grad);
-}
-
-void sumpool_backward_local_inplace(Tensor &output, const Tensor &indices,
-                                    const Tensor &knn, const Tensor &grad) {
-  pool_backward_impl<pool_kind::sum, true>(output, indices, knn, grad);
-}
-
-void avgpool_backward_local_inplace(Tensor &output, const Tensor &indices,
-                                    const Tensor &knn, const Tensor &grad) {
-  pool_backward_impl<pool_kind::avg, true>(output, indices, knn, grad);
+template <pool_kind Kind>
+void backward_local_inplace(Tensor &output, const Tensor &indices,
+                            const Tensor &knn, const Tensor &grad) {
+  pool_backward_impl<Kind, true>(output, indices, knn, grad);
 }
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
-  m.def("maxpool_forward_local_inplace", &maxpool_forward_local_inplace, py::call_guard<py::gil_scoped_release>());
-  m.def("maxpool_backward_local_inplace", &maxpool_backward_local_inplace, py::call_guard<py::gil_scoped_release>());
-  m.def("minpool_forward_local_inplace", &minpool_forward_local_inplace, py::call_guard<py::gil_scoped_release>());
-  m.def("minpool_backward_local_inplace", &minpool_backward_local_inplace, py::call_guard<py::gil_scoped_release>());
-  m.def("sumpool_forward_local_inplace", &sumpool_forward_local_inplace, py::call_guard<py::gil_scoped_release>());
-  m.def("sumpool_backward_local_inplace", &sumpool_backward_local_inplace, py::call_guard<py::gil_scoped_release>());
-  m.def("avgpool_forward_local_inplace", &avgpool_forward_local_inplace, py::call_guard<py::gil_scoped_release>());
-  m.def("avgpool_backward_local_inplace", &avgpool_backward_local_inplace, py::call_guard<py::gil_scoped_release>());
+  m.def("maxpool_forward_local_inplace", &forward_local_inplace<pool_kind::max>,
+        py::call_guard<py::gil_scoped_release>());
+  m.def("maxpool_backward_local_inplace",
+        &backward_local_inplace<pool_kind::max>,
+        py::call_guard<py::gil_scoped_release>());
+  m.def("minpool_forward_local_inplace", &forward_local_inplace<pool_kind::min>,
+        py::call_guard<py::gil_scoped_release>());
+  m.def("minpool_backward_local_inplace",
+        &backward_local_inplace<pool_kind::min>,
+        py::call_guard<py::gil_scoped_release>());
+  m.def("sumpool_forward_local_inplace", &forward_local_inplace<pool_kind::sum>,
+        py::call_guard<py::gil_scoped_release>());
+  m.def("sumpool_backward_local_inplace",
+        &backward_local_inplace<pool_kind::sum>,
+        py::call_guard<py::gil_scoped_release>());
+  m.def("avgpool_forward_local_inplace", &forward_local_inplace<pool_kind::avg>,
+        py::call_guard<py::gil_scoped_release>());
+  m.def("avgpool_backward_local_inplace",
+        &backward_local_inplace<pool_kind::avg>,
+        py::call_guard<py::gil_scoped_release>());
 }

@@ -1,10 +1,7 @@
 import torch
 
 from pool.naive import maxpool
-
-
-def generate_input_data(m: int, n: int, k: int, c: int):
-    return torch.randn([m, c]), torch.randint(m, size=[n, k])
+from tests.util import generate_input_data
 
 
 def test_pools_the_maximum_over_neighbors():

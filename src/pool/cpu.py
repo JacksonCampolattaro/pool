@@ -51,8 +51,7 @@ def _cpu_extremum_forward(
     x: Tensor, index: Tensor, compare: Callable[[Tensor, Tensor], Tensor]
 ) -> tuple[Tensor, Tensor]:
     x, index, out, indices = _prepare_forward(x, index)
-    n, _ = index.shape
-    if n == 0 or x.size(1) == 0:
+    if index.size(0) == 0 or x.size(1) == 0:
         return out, indices
 
     out = torch.index_select(x, 0, index[:, 0])
@@ -73,8 +72,8 @@ def _cpu_reduce_forward(
     x: Tensor, index: Tensor, divide: bool
 ) -> tuple[Tensor, Tensor]:
     x, index, out, indices = _prepare_forward(x, index)
-    n, k = index.shape
-    if n == 0 or x.size(1) == 0:
+    k = index.size(1)
+    if index.size(0) == 0 or x.size(1) == 0:
         return out, indices
 
     out = torch.index_select(x, 0, index[:, 0])
