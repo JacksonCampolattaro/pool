@@ -2,7 +2,13 @@ __pycache__/
 .idea/
 
 .python-version
-uv.lock
+
+build/
+dist/
+*.egg-info/
+*.so
+*.pyd
+*.dylib
 
 *.ini
 *.ckpt

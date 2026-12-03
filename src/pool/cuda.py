@@ -1,20 +1,15 @@
-import os.path
-
 import torch
 from torch import Tensor
 from torch.autograd import Function
 from torch.amp import custom_fwd, custom_bwd
-from torch.utils import cpp_extension
 
-cuda = cpp_extension.load(
-    'pool',
-    sources=[
-        os.path.join(os.path.dirname(__file__), 'maxpool.cu'),
-    ],
-    extra_cflags=["-O3", "-mavx2", "-funroll-loops"],
-    extra_cuda_cflags=["-O3"],
-    verbose=False,
-)
+try:
+    from . import _C as cuda
+except ImportError as error:
+    raise ImportError(
+        "pool's CUDA extension is unavailable. Reinstall it with a CUDA "
+        "toolkit available."
+    ) from error
 
 
 @torch.library.custom_op("pool::maxpool_infer_inplace", mutates_args={'output'})
