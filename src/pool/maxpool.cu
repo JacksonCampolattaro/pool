@@ -37,27 +37,27 @@ struct __builtin_align__(group_size * sizeof(T)) value_group {
   T v[group_size];
 };
 
-// NaNs compare greater/less than non-NaN values so they propagate, matching
-// torch.max(dim=1) and torch.min(dim=1); ties keep the earlier value.
+// NaNs are not handled specially; comparisons against them are false. Ties
+// keep the earlier value.
 template <typename T>
 __device__ inline bool is_greater(const T &a, const T &b) {
-  return a > b || (a != a && b == b);
+  return a > b;
 }
 
 template <typename T>
 __device__ inline bool is_less(const T &a, const T &b) {
-  return a < b || (a != a && b == b);
+  return a < b;
 }
 
 // Specializations for half precision
 template <>
 __device__ inline bool is_greater<half>(const half &a, const half &b) {
-  return __hgt(a, b) || (__hisnan(a) && !__hisnan(b));
+  return __hgt(a, b);
 }
 
 template <>
 __device__ inline bool is_less<half>(const half &a, const half &b) {
-  return __hlt(a, b) || (__hisnan(a) && !__hisnan(b));
+  return __hlt(a, b);
 }
 
 // Guard the extension's ABI directly.  The Python dispatcher validates its
@@ -102,6 +102,30 @@ inline void check_forward_inputs(const Tensor &output, const Tensor &indices,
                   feature.size(1) == indices.size(1),
               "feature, output, and indices must have the same number of "
               "channels");
+  TORCH_CHECK(feature.scalar_type() == output.scalar_type(),
+              "feature and output must have the same dtype");
+}
+
+inline void check_infer_inputs(const Tensor &output, const Tensor &feature,
+                               const Tensor &knn) {
+  TORCH_CHECK(feature.dim() == 2, "feature must be a 2-D tensor");
+  TORCH_CHECK(knn.dim() == 2, "index must be a 2-D tensor");
+  TORCH_CHECK(output.dim() == 2, "output must be a 2-D tensor");
+  TORCH_CHECK(feature.is_cuda() && knn.is_cuda() && output.is_cuda(),
+              "feature, index, and output must be CUDA tensors");
+  check_same_cuda_device("feature, index, and output",
+                         {&feature, &knn, &output});
+  check_contiguous("feature, index, and output", {&feature, &knn, &output});
+  TORCH_CHECK(knn.scalar_type() == at::kLong,
+              "index must have dtype torch.int64, got ", knn.scalar_type());
+  TORCH_CHECK(knn.size(1) > 0, "index must select at least one neighbor");
+  TORCH_CHECK(feature.size(1) % group_size == 0,
+              "Channel dimension must be a multiple of 8, got ",
+              feature.size(1));
+  TORCH_CHECK(knn.size(0) == output.size(0),
+              "index and output must have the same number of rows");
+  TORCH_CHECK(feature.size(1) == output.size(1),
+              "feature and output must have the same number of channels");
   TORCH_CHECK(feature.scalar_type() == output.scalar_type(),
               "feature and output must have the same dtype");
 }
@@ -155,7 +179,8 @@ __device__ inline uint64_t row_index() {
          threadIdx.y;
 }
 
-template <typename T, typename IndexT, pool_kind Kind, bool Local>
+template <typename T, typename IndexT, pool_kind Kind, bool Local,
+          bool StoreIndices>
 __global__ void __launch_bounds__(block)
     pool_forward_kernel(T *__restrict__ output, IndexT *__restrict__ indices,
                         const T *__restrict__ feature,
@@ -177,7 +202,8 @@ __global__ void __launch_bounds__(block)
   value_group<T> accumulator =
       *(value_group<T> *)(feature + feature_base + nbr_idx * C_);
   uint32_t selected_idx[group_size] = {};
-  if constexpr (Kind == pool_kind::max || Kind == pool_kind::min) {
+  if constexpr (StoreIndices &&
+                (Kind == pool_kind::max || Kind == pool_kind::min)) {
     const uint32_t first = Local ? 0 : static_cast<uint32_t>(nbr_idx);
 #pragma unroll
     for (uint64_t f_idx = 0; f_idx < group_size; ++f_idx) {
@@ -189,7 +215,7 @@ __global__ void __launch_bounds__(block)
     nbr_idx = knn[knn_idx];
     const value_group<T> valn =
         *(value_group<T> *)(feature + feature_base + nbr_idx * C_);
-    const uint32_t selected =
+    [[maybe_unused]] const uint32_t selected =
         Local ? static_cast<uint32_t>(knn_idx - knn_start)
               : static_cast<uint32_t>(nbr_idx);
 #pragma unroll
@@ -198,12 +224,14 @@ __global__ void __launch_bounds__(block)
       if constexpr (Kind == pool_kind::max) {
         if (is_greater(val, accumulator.v[f_idx])) {
           accumulator.v[f_idx] = val;
-          selected_idx[f_idx] = selected;
+          if constexpr (StoreIndices)
+            selected_idx[f_idx] = selected;
         }
       } else if constexpr (Kind == pool_kind::min) {
         if (is_less(val, accumulator.v[f_idx])) {
           accumulator.v[f_idx] = val;
-          selected_idx[f_idx] = selected;
+          if constexpr (StoreIndices)
+            selected_idx[f_idx] = selected;
         }
       } else {
         accumulator.v[f_idx] += val;
@@ -220,9 +248,11 @@ __global__ void __launch_bounds__(block)
     }
   }
 
+  if constexpr (StoreIndices) {
 #pragma unroll
-  for (uint64_t f_idx = 0; f_idx < group_size; ++f_idx) {
-    indices[out_base + f_idx] = static_cast<IndexT>(selected_idx[f_idx]);
+    for (uint64_t f_idx = 0; f_idx < group_size; ++f_idx) {
+      indices[out_base + f_idx] = static_cast<IndexT>(selected_idx[f_idx]);
+    }
   }
   *(value_group<T> *)(output + out_base) = accumulator;
 }
@@ -238,7 +268,8 @@ inline void check_alignment(const char *name, const Tensor &tensor) {
               " bytes; clone it to obtain aligned storage");
 }
 
-template <typename T, typename IndexT, pool_kind Kind, bool Local>
+template <typename T, typename IndexT, pool_kind Kind, bool Local,
+          bool StoreIndices = true>
 void launch_forward(Tensor &output, Tensor &indices, const Tensor &feature,
                     const Tensor &knn) {
   const uint64_t N = knn.size(0);
@@ -248,11 +279,27 @@ void launch_forward(Tensor &output, Tensor &indices, const Tensor &feature,
   const launch_dims dims = make_launch_dims(channel_groups, N);
   check_alignment<T>("feature", feature);
   check_alignment<T>("output", output);
-  pool_forward_kernel<T, IndexT, Kind, Local>
+  pool_forward_kernel<T, IndexT, Kind, Local, StoreIndices>
       <<<dims.grid, dims.block, 0, at::cuda::getCurrentCUDAStream()>>>(
           output.data_ptr<T>(), indices.data_ptr<IndexT>(),
           feature.data_ptr<T>(), (const uint64_t *)knn.data_ptr(), k, N, C,
           channel_groups);
+  C10_CUDA_KERNEL_LAUNCH_CHECK();
+}
+
+template <typename T, pool_kind Kind, bool Local>
+void launch_infer(Tensor &output, const Tensor &feature, const Tensor &knn) {
+  const uint64_t N = knn.size(0);
+  const uint64_t k = knn.size(1);
+  const uint64_t C = output.size(1);
+  const uint64_t channel_groups = C / group_size;
+  const launch_dims dims = make_launch_dims(channel_groups, N);
+  check_alignment<T>("feature", feature);
+  check_alignment<T>("output", output);
+  pool_forward_kernel<T, uint8_t, Kind, Local, false>
+      <<<dims.grid, dims.block, 0, at::cuda::getCurrentCUDAStream()>>>(
+          output.data_ptr<T>(), nullptr, feature.data_ptr<T>(),
+          (const uint64_t *)knn.data_ptr(), k, N, C, channel_groups);
   C10_CUDA_KERNEL_LAUNCH_CHECK();
 }
 
@@ -301,6 +348,23 @@ template <pool_kind Kind>
 void forward_local_inplace(Tensor &output, Tensor &indices,
                            const Tensor &feature, const Tensor &knn) {
   pool_forward_impl<Kind, true>(output, indices, feature, knn);
+}
+
+template <pool_kind Kind, bool Local>
+void pool_infer_impl(Tensor &output, const Tensor &feature, const Tensor &knn) {
+  check_infer_inputs(output, feature, knn);
+  if (knn.size(0) == 0 || output.size(1) == 0)
+    return;
+  const c10::cuda::CUDAGuard device_guard(feature.device());
+  AT_DISPATCH_FLOATING_TYPES_AND2(
+      at::kHalf, at::kBFloat16, feature.scalar_type(), "pool_infer", [&] {
+        launch_infer<scalar_t, Kind, Local>(output, feature, knn);
+      });
+}
+
+template <pool_kind Kind>
+void infer_inplace(Tensor &output, const Tensor &feature, const Tensor &knn) {
+  pool_infer_impl<Kind, true>(output, feature, knn);
 }
 
 // Half atomics are only guaranteed for half2, so pair adjacent channels.
@@ -397,20 +461,28 @@ void backward_local_inplace(Tensor &output, const Tensor &indices,
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   m.def("maxpool_forward_local_inplace", &forward_local_inplace<pool_kind::max>,
         py::call_guard<py::gil_scoped_release>());
+  m.def("maxpool_infer_inplace", &infer_inplace<pool_kind::max>,
+        py::call_guard<py::gil_scoped_release>());
   m.def("maxpool_backward_local_inplace",
         &backward_local_inplace<pool_kind::max>,
         py::call_guard<py::gil_scoped_release>());
   m.def("minpool_forward_local_inplace", &forward_local_inplace<pool_kind::min>,
+        py::call_guard<py::gil_scoped_release>());
+  m.def("minpool_infer_inplace", &infer_inplace<pool_kind::min>,
         py::call_guard<py::gil_scoped_release>());
   m.def("minpool_backward_local_inplace",
         &backward_local_inplace<pool_kind::min>,
         py::call_guard<py::gil_scoped_release>());
   m.def("sumpool_forward_local_inplace", &forward_local_inplace<pool_kind::sum>,
         py::call_guard<py::gil_scoped_release>());
+  m.def("sumpool_infer_inplace", &infer_inplace<pool_kind::sum>,
+        py::call_guard<py::gil_scoped_release>());
   m.def("sumpool_backward_local_inplace",
         &backward_local_inplace<pool_kind::sum>,
         py::call_guard<py::gil_scoped_release>());
   m.def("avgpool_forward_local_inplace", &forward_local_inplace<pool_kind::avg>,
+        py::call_guard<py::gil_scoped_release>());
+  m.def("avgpool_infer_inplace", &infer_inplace<pool_kind::avg>,
         py::call_guard<py::gil_scoped_release>());
   m.def("avgpool_backward_local_inplace",
         &backward_local_inplace<pool_kind::avg>,

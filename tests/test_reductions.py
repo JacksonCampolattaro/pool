@@ -118,23 +118,18 @@ def test_duplicate_neighbors_accumulate(
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_minpool_propagates_nans_and_keeps_earliest_tie(device: str):
+def test_minpool_keeps_earliest_tie(device: str):
     features = torch.tensor(
-        [
-            [1.0] * 8,
-            [float("nan")] * 8,
-            [1.0] * 8,
-            [-1.0] * 8,
-        ],
-        device=device,
-        dtype=torch.float32,
+        [1.0, 0.0, 0.0, -1.0], device=device, dtype=torch.float32
     )
-    neighbors = torch.tensor([[0, 1], [0, 2], [3, 2], [1, 0]], device=device)
+    features = features[:, None].expand(4, 8).clone().requires_grad_()
+    features_ref = features.detach().clone().requires_grad_(True)
+    neighbors = torch.tensor([[0, 1], [1, 2], [3, 2], [1, 0]], device=device)
 
-    pooled = minpool(features, neighbors)
-    pooled_ref = naive_minpool(features, neighbors)
+    (minpool(features, neighbors) ** 2).sum().backward()
+    (naive_minpool(features_ref, neighbors) ** 2).sum().backward()
 
-    torch.testing.assert_close(pooled, pooled_ref, equal_nan=True)
+    torch.testing.assert_close(features.grad, features_ref.grad, **TOLERANCE)
 
 
 @pytest.mark.parametrize("device", DEVICES)

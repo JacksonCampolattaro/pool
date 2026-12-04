@@ -20,6 +20,10 @@ def _forward(x: Tensor, index: Tensor) -> tuple[Tensor, Tensor]:
     raise NotImplementedError("pool forward has no backend for this device")
 
 
+def _forward_infer(x: Tensor, index: Tensor) -> Tensor:
+    raise NotImplementedError("pool inference has no backend for this device")
+
+
 def _backward(indices: Tensor, index: Tensor, grad: Tensor, m: int) -> Tensor:
     raise NotImplementedError("pool backward has no backend for this device")
 
@@ -29,14 +33,22 @@ def _forward_fake(x: Tensor, index: Tensor) -> tuple[Tensor, Tensor]:
     return out, out.new_empty(out.shape, dtype=_local_index_dtype(index.size(1)))
 
 
+def _forward_infer_fake(x: Tensor, index: Tensor) -> Tensor:
+    return x.new_empty((index.size(0), x.size(1)))
+
+
 def _backward_fake(indices: Tensor, index: Tensor, grad: Tensor, m: int) -> Tensor:
     return grad.new_empty((m, grad.size(1)))
 
 
 for _name in _POOL_NAMES:
     torch.library.custom_op(f"pool::{_name}_forward", mutates_args=())(_forward)
+    torch.library.custom_op(f"pool::{_name}_forward_infer", mutates_args=())(
+        _forward_infer
+    )
     torch.library.custom_op(f"pool::{_name}_backward", mutates_args=())(_backward)
     torch.library.register_fake(f"pool::{_name}_forward")(_forward_fake)
+    torch.library.register_fake(f"pool::{_name}_forward_infer")(_forward_infer_fake)
     torch.library.register_fake(f"pool::{_name}_backward")(_backward_fake)
 
 
@@ -83,6 +95,7 @@ def _check_backward(indices: Tensor, index: Tensor, grad: Tensor) -> None:
 
 def _make_pool(name: str) -> Any:
     forward = getattr(torch.ops.pool, f"{name}_forward")
+    forward_infer = getattr(torch.ops.pool, f"{name}_forward_infer")
     backward = getattr(torch.ops.pool, f"{name}_backward")
 
     class _Pool(torch.autograd.Function):
@@ -99,7 +112,14 @@ def _make_pool(name: str) -> Any:
             indices, index = ctx.saved_tensors
             return backward(indices, index, grad, ctx.m), None
 
-    return _Pool.apply
+    def pool(x: Tensor, index: Tensor) -> Tensor:
+        # The regular forward only allocates indices for the backward pass, so
+        # skip it whenever autograd cannot use them.
+        if torch.is_grad_enabled() and x.requires_grad:
+            return _Pool.apply(x, index)
+        return forward_infer(x, index)
+
+    return pool
 
 
 _maxpool = _make_pool("maxpool")
@@ -121,10 +141,9 @@ def maxpool(x: Tensor, index: Tensor) -> Tensor:
         A tensor of shape ``(n, c)`` whose rows are the elementwise maxima over
         the selected rows of ``x``.
 
-    Ties resolve to the earliest neighbor (matching `torch.max(dim=1)`), and
-    NaNs propagate like `torch.max(dim=1)`.  Gradients flow to the selected
-    rows of ``x``, accumulating where a row is selected more than once.  This
-    operation is once differentiable.
+    Ties resolve to the earliest neighbor.  NaN handling is unspecified.
+    Gradients flow to the selected rows of ``x``, accumulating where a row is
+    selected more than once.  This operation is once differentiable.
     """
     return _maxpool(x, index)
 
@@ -132,9 +151,8 @@ def maxpool(x: Tensor, index: Tensor) -> Tensor:
 def minpool(x: Tensor, index: Tensor) -> Tensor:
     """Pool the minimum feature over each row's selected neighbors.
 
-    Ties resolve to the earliest neighbor and NaNs propagate, matching
-    `torch.min(dim=1)`.  See `pool.maxpool` for the argument and gradient
-    conventions.
+    Ties resolve to the earliest neighbor.  NaN handling is unspecified.  See
+    `pool.maxpool` for the argument and gradient conventions.
     """
     return _minpool(x, index)
 

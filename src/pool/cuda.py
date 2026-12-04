@@ -44,6 +44,15 @@ def _cuda_forward(x: Tensor, index: Tensor, name: str) -> tuple[Tensor, Tensor]:
     return out, indices
 
 
+def _cuda_forward_infer(x: Tensor, index: Tensor, name: str) -> Tensor:
+    _check_cuda(x, index)
+    x, index = x.contiguous(), index.contiguous()
+
+    out = x.new_empty((index.size(0), x.size(1)))
+    getattr(_extension(), f"{name}_infer_inplace")(out, x, index)
+    return out
+
+
 def _cuda_backward(
     indices: Tensor, index: Tensor, grad: Tensor, m: int, name: str
 ) -> Tensor:
@@ -60,6 +69,9 @@ for _name in _POOL_NAMES:
     torch.library.impl(f"pool::{_name}_forward", "CUDA")(
         partial(_cuda_forward, name=_name)
     )
+    torch.library.impl(f"pool::{_name}_forward_infer", "CUDA")(
+        partial(_cuda_forward_infer, name=_name)
+    )
     torch.library.impl(f"pool::{_name}_backward", "CUDA")(
         partial(_cuda_backward, name=_name)
     )
@@ -70,7 +82,7 @@ def maxpool(x: Tensor, index: Tensor) -> Tensor:
 
     The public `pool.maxpool` dispatches by device; this entry point rejects
     non-CUDA and mixed-device inputs for callers that specifically want CUDA.
-    See `pool.maxpool` for the shared tie, NaN, and gradient semantics.
+    See `pool.maxpool` for the shared tie and gradient semantics.
     """
     _check_cuda(x, index)
     return _maxpool(x, index)
@@ -80,8 +92,8 @@ def minpool(x: Tensor, index: Tensor) -> Tensor:
     """Pool the minimum feature over each row's selected neighbors on CUDA.
 
     The public `pool.minpool` dispatches by device; this entry point rejects
-    non-CUDA and mixed-device inputs.  See `pool.minpool` for the shared tie,
-    NaN, and gradient semantics.
+    non-CUDA and mixed-device inputs.  See `pool.minpool` for the shared tie
+    and gradient semantics.
     """
     _check_cuda(x, index)
     return _minpool(x, index)

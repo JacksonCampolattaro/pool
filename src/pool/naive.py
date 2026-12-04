@@ -1,8 +1,9 @@
 """Reference implementation used by the correctness tests.
 
-Ties resolve to the earliest neighbor and NaNs propagate, matching
-`torch.max(dim=1)` and `torch.min(dim=1)`.  The public `pool.*pool` functions
-use the dispatched CPU/CUDA backends instead of this materializing
+Ties resolve to the earliest neighbor, matching `torch.max(dim=1)` and
+`torch.min(dim=1)`.  The optimized backends do not handle NaNs specially, so
+reference comparisons should use finite values.  The public `pool.*pool`
+functions use the dispatched CPU/CUDA backends instead of this materializing
 implementation.
 """
 
@@ -42,8 +43,7 @@ def maxpool(x: torch.Tensor, index: torch.Tensor) -> torch.Tensor:
     Raises:
         ValueError: If ``index`` selects no neighbors.
 
-    Ties resolve to the earliest neighbor and NaNs propagate, matching
-    `torch.max(dim=1)`.
+    Ties resolve to the earliest neighbor.
     """
     return _materialize(x, index, "max")
 
@@ -51,8 +51,8 @@ def maxpool(x: torch.Tensor, index: torch.Tensor) -> torch.Tensor:
 def minpool(x: torch.Tensor, index: torch.Tensor) -> torch.Tensor:
     """Pool the minimum over each row's selected neighbors.
 
-    Ties resolve to the earliest neighbor and NaNs propagate, matching
-    `torch.min(dim=1)`.  See `pool.minpool` for the optimized implementation.
+    Ties resolve to the earliest neighbor.  See `pool.minpool` for the
+    optimized implementation.
     """
     return _materialize(x, index, "min")
 

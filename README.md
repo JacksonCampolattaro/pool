@@ -40,7 +40,8 @@ out = avgpool(x, index)  # alias: meanpool
 ```
 
 For `maxpool` and `minpool`, ties resolve to the earliest neighbor. `sumpool`
-and `avgpool` count duplicate neighbors once per occurrence.
+and `avgpool` count duplicate neighbors once per occurrence. NaN handling is
+unspecified; the pooling kernels do not special-case NaNs.
 
 ## Benchmarks
 
@@ -68,6 +69,15 @@ Forward and backward, `float16`:
 These workloads match `BENCHMARK_CONFIGS_M_N_K_C` in `tests/test_inference.py`
 and `TEST_CONFIGS_M_N_K_C` in `tests/test_backprop.py`; run
 `uv run pytest -m benchmark` to run them with `pytest-benchmark`.
+`tests/test_benchmarks.py` additionally benchmarks inference, `torch.no_grad`,
+and training forward paths for every reduction, plus the raw indexed and
+inference kernels. Save a baseline before a change and compare against it:
+
+```bash
+uv run pytest -m benchmark --benchmark-save=baseline
+# make changes
+uv run pytest -m benchmark --benchmark-compare=baseline
+```
 
 ## Development
 

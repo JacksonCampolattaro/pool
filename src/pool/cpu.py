@@ -38,6 +38,11 @@ def _prepare_forward(
     return x, index, out, indices
 
 
+def _prepare_infer(x: Tensor, index: Tensor) -> tuple[Tensor, Tensor]:
+    _check_cpu(x, index)
+    return x.contiguous(), index.contiguous()
+
+
 def _prepare_backward(
     indices: Tensor, index: Tensor, grad: Tensor, m: int
 ) -> tuple[Tensor, Tensor]:
@@ -56,16 +61,30 @@ def _cpu_extremum_forward(
 
     out = torch.index_select(x, 0, index[:, 0])
     indices.zero_()
-    check_nan = x.is_floating_point()
     for neighbor in range(1, index.size(1)):
         candidate = torch.index_select(x, 0, index[:, neighbor])
         better = compare(candidate, out)
-        if check_nan:
-            better |= candidate.isnan() & ~out.isnan()
         indices = torch.where(better, neighbor, indices)
         out = torch.where(better, candidate, out)
 
     return out, indices
+
+
+def _cpu_extremum_infer(
+    x: Tensor, index: Tensor, compare: Callable[[Tensor, Tensor], Tensor]
+) -> Tensor:
+    x, index = _prepare_infer(x, index)
+    if index.size(0) == 0 or x.size(1) == 0:
+        return torch.empty(
+            (index.size(0), x.size(1)), dtype=x.dtype, device=x.device
+        )
+
+    out = torch.index_select(x, 0, index[:, 0])
+    for neighbor in range(1, index.size(1)):
+        candidate = torch.index_select(x, 0, index[:, neighbor])
+        out = torch.where(compare(candidate, out), candidate, out)
+
+    return out
 
 
 def _cpu_reduce_forward(
@@ -83,6 +102,20 @@ def _cpu_reduce_forward(
         out = out / k
     indices.zero_()
     return out, indices
+
+
+def _cpu_reduce_infer(x: Tensor, index: Tensor, divide: bool) -> Tensor:
+    x, index = _prepare_infer(x, index)
+    k = index.size(1)
+    if index.size(0) == 0 or x.size(1) == 0:
+        return torch.empty(
+            (index.size(0), x.size(1)), dtype=x.dtype, device=x.device
+        )
+
+    out = torch.index_select(x, 0, index[:, 0])
+    for neighbor in range(1, k):
+        out = out + torch.index_select(x, 0, index[:, neighbor])
+    return out / k if divide else out
 
 
 def _cpu_extremum_backward(
@@ -119,11 +152,17 @@ for _name, _compare in (("maxpool", torch.gt), ("minpool", torch.lt)):
     torch.library.impl(f"pool::{_name}_forward", "CPU")(
         partial(_cpu_extremum_forward, compare=_compare)
     )
+    torch.library.impl(f"pool::{_name}_forward_infer", "CPU")(
+        partial(_cpu_extremum_infer, compare=_compare)
+    )
     torch.library.impl(f"pool::{_name}_backward", "CPU")(_cpu_extremum_backward)
 
 for _name, _divide in (("sumpool", False), ("avgpool", True)):
     torch.library.impl(f"pool::{_name}_forward", "CPU")(
         partial(_cpu_reduce_forward, divide=_divide)
+    )
+    torch.library.impl(f"pool::{_name}_forward_infer", "CPU")(
+        partial(_cpu_reduce_infer, divide=_divide)
     )
     torch.library.impl(f"pool::{_name}_backward", "CPU")(
         partial(_cpu_reduce_backward, divide=_divide)
@@ -133,7 +172,7 @@ for _name, _divide in (("sumpool", False), ("avgpool", True)):
 def maxpool(x: Tensor, index: Tensor) -> Tensor:
     """Pool the maximum feature over each row's selected neighbors on CPU.
 
-    See `pool.maxpool` for the shared tie, NaN, and gradient semantics.
+    See `pool.maxpool` for the shared tie and gradient semantics.
     """
     _check_cpu(x, index)
     return _maxpool(x, index)
@@ -142,7 +181,7 @@ def maxpool(x: Tensor, index: Tensor) -> Tensor:
 def minpool(x: Tensor, index: Tensor) -> Tensor:
     """Pool the minimum feature over each row's selected neighbors on CPU.
 
-    See `pool.minpool` for the shared tie, NaN, and gradient semantics.
+    See `pool.minpool` for the shared tie and gradient semantics.
     """
     _check_cpu(x, index)
     return _minpool(x, index)
